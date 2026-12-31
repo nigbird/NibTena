@@ -4,8 +4,7 @@
 import { useState } from 'react';
 import { Stethoscope } from 'lucide-react';
 import type { Doctor } from '@/lib/definitions';
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
-import { DoctorRow, EmptyState, FilterChip, SectionTitle } from '@/components/patient-portal/ui';
+import { ChipRow, DoctorRow, EmptyState, SectionTitle } from '@/components/patient-portal/ui';
 
 export default function HospitalDoctorsList({
   hospitalId,
@@ -16,33 +15,18 @@ export default function HospitalDoctorsList({
   doctors: Doctor[];
   specialties: string[];
 }) {
-  const [selectedSpecialty, setSelectedSpecialty] = useState('All');
+  const [selectedSpecialty, setSelectedSpecialty] = useState<string>('all');
 
   const filteredDoctors =
-    selectedSpecialty === 'All'
+    selectedSpecialty === 'all'
       ? doctors
       : doctors.filter((doctor) => doctor.specialty === selectedSpecialty);
 
-  const allSpecialties = ['All', ...specialties];
-
   return (
-    <section className="space-y-4">
-      <SectionTitle title="Our Doctors" subtitle={`${doctors.length} ${doctors.length === 1 ? 'doctor' : 'doctors'} at this hospital`} />
-      {doctors.length > 0 && (
-      <ScrollArea className="w-full whitespace-nowrap">
-        <div className="flex gap-2 pb-3">
-          {allSpecialties.map((specialty) => (
-            <FilterChip
-              key={specialty}
-              active={selectedSpecialty === specialty}
-              onClick={() => setSelectedSpecialty(specialty)}
-            >
-              {specialty}
-            </FilterChip>
-          ))}
-        </div>
-        <ScrollBar orientation="horizontal" />
-      </ScrollArea>
+    <section className="space-y-3">
+      <SectionTitle title="Doctors" subtitle="Choose a doctor to see open times" />
+      {specialties.length > 1 && (
+        <ChipRow options={specialties} value={selectedSpecialty} onChange={setSelectedSpecialty} allLabel="All" />
       )}
 
       {filteredDoctors.length > 0 ? (

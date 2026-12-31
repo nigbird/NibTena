@@ -12,6 +12,8 @@ import { requestOtp } from '@/lib/otp';
 import { verifyCsrfToken } from '@/lib/csrf';
 import { verifyPatientSessionCookie } from '@/lib/session';
 import { AppointmentFormSchema, isBookableSlot, normalizePhoneNumber } from './booking-shared';
+import { isValidEthiopianMobile } from '@/lib/phone';
+import { adoptLegacyPatientPhone } from '@/lib/patient-phone';
 
 export type State = {
   errors?: z.infer<z.ZodError<typeof AppointmentFormSchema>>['formErrors']['fieldErrors'];
@@ -24,6 +26,7 @@ export type State = {
 
 async function findOrCreatePatient(phone: string, defaults: { name: string, age: number, gender: 'male' | 'female' }) {
   const normalized = normalizePhoneNumber(phone);
+  await adoptLegacyPatientPhone(normalized);
   const patient = await prisma.patient.upsert({
     where: { phone: normalized },
     update: { name: defaults.name, age: defaults.age, gender: defaults.gender, phone: normalized },
@@ -35,7 +38,11 @@ async function findOrCreatePatient(phone: string, defaults: { name: string, age:
 // Not exported: exports of a 'use server' file are client-callable, and the
 // code must never reach the client (it is delivered via SMS only).
 async function generateAndSaveOtp(phone: string): Promise<{ success: boolean; message: string }> {
-  return requestOtp(normalizePhoneNumber(phone));
+  const normalized = normalizePhoneNumber(phone);
+  if (!isValidEthiopianMobile(normalized)) {
+    return { success: false, message: 'Please enter a valid Ethiopian mobile number.' };
+  }
+  return requestOtp(normalized);
 }
 
 

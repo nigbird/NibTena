@@ -20,8 +20,8 @@ const buttonVariants = cva(
         ghost: "hover:bg-accent hover:text-accent-foreground",
         link: "text-primary underline-offset-4 hover:underline",
         accent: "bg-accent text-accent-foreground hover:bg-accent/90",
-        brand: "bg-gradient-to-br from-[hsl(28_31%_46%)] to-[hsl(28_40%_28%)] text-white shadow-sm shadow-secondary/20 transition-all hover:shadow-md hover:brightness-110",
-        brandOutline: "border border-border bg-card text-foreground transition-colors hover:border-secondary/40 hover:bg-secondary/5 hover:text-secondary",
+        brand: "bg-gradient-to-br from-[hsl(46_95%_76%)] to-[hsl(41_88%_62%)] text-[hsl(28_45%_16%)] font-semibold shadow-sm shadow-[hsl(40_80%_50%/0.25)] transition-all hover:from-[hsl(44_93%_69%)] hover:to-[hsl(38_85%_55%)] hover:shadow-md hover:shadow-[hsl(40_80%_45%/0.30)] active:scale-[0.99]",
+        brandOutline: "border border-border bg-card text-foreground transition-colors hover:border-[hsl(40_80%_60%)] hover:bg-[hsl(43_90%_70%/0.18)] hover:text-[hsl(28_45%_20%)]",
       },
       size: {
         default: "h-10 px-4 py-2",

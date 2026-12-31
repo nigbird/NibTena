@@ -118,7 +118,9 @@ function AppointmentsContent() {
         new Date(a.appointmentDate).toLocaleDateString().toLowerCase().includes(term)
       );
     }
-    return filtered.sort((a, b) => new Date(b.appointmentDate).getTime() - new Date(a.appointmentDate).getTime());
+    // Upcoming: soonest first. History: most recent first.
+    const direction = activeFilter === 'upcoming' ? 1 : -1;
+    return [...filtered].sort((a, b) => direction * (new Date(a.appointmentDate).getTime() - new Date(b.appointmentDate).getTime()));
   }, [appointments, activeFilter, searchTerm]);
 
   if (!isAuthenticated && !isMiniApp) {
@@ -132,7 +134,7 @@ function AppointmentsContent() {
   return (
     <PageShell size="medium" className="space-y-4">
       <SearchField
-        placeholder="Search by doctor, hospital or date..."
+        placeholder="Search doctor or hospital"
         value={searchTerm}
         onChange={e => setSearchTerm(e.target.value)}
       />
@@ -153,11 +155,11 @@ function AppointmentsContent() {
       ) : (
         <EmptyState
           icon={CalendarX2}
-          title="No appointments found"
-          description={`You don’t have any ${activeFilter} appointments.`}
+          title={activeFilter === 'upcoming' ? 'No upcoming visits' : 'Nothing here yet'}
+          description={activeFilter === 'upcoming' ? 'When you book a doctor, your visit shows up here.' : `You don’t have any ${activeFilter} appointments.`}
           action={
             <Button asChild variant="brand" className={ctaClass}>
-              <Link href="/user/doctors">Book an Appointment</Link>
+              <Link href="/user/doctors">Find a doctor</Link>
             </Button>
           }
         />

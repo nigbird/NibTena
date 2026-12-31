@@ -2,12 +2,12 @@
 'use client';
 
 import { Suspense, useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { getDoctorsAndHospitalsByQuery } from './actions';
 import type { Doctor, Hospital } from '@/lib/definitions';
 import { Search as SearchIcon } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { DoctorRow, EmptyState, HospitalCard, PageShell, SectionTitle } from '@/components/patient-portal/ui';
+import { DoctorRow, EmptyState, HospitalCard, PageShell, SearchField, SectionTitle } from '@/components/patient-portal/ui';
 
 function SearchSkeleton() {
   return (
@@ -20,6 +20,31 @@ function SearchSkeleton() {
       <Skeleton className="h-6 w-40" />
       <Skeleton className="h-24 w-full rounded-2xl" />
     </PageShell>
+  );
+}
+
+function SearchBox({ query }: { query: string }) {
+  const router = useRouter();
+  const [value, setValue] = useState(query);
+  useEffect(() => setValue(query), [query]);
+  return (
+    <form
+      role="search"
+      onSubmit={e => {
+        e.preventDefault();
+        const q = value.trim();
+        router.replace(q ? `/user/search?q=${encodeURIComponent(q)}` : '/user/search');
+      }}
+    >
+      <SearchField
+        autoFocus={!query}
+        enterKeyHint="search"
+        placeholder="Doctor, hospital or specialty"
+        aria-label="Search doctors, hospitals or specialties"
+        value={value}
+        onChange={e => setValue(e.target.value)}
+      />
+    </form>
   );
 }
 
@@ -49,12 +74,18 @@ function SearchResults() {
   }, [query]);
 
   if (isLoading) {
-    return <SearchSkeleton />;
+    return (
+      <>
+        <div className="mx-auto max-w-6xl px-4 pt-5 sm:pt-8"><SearchBox query={query} /></div>
+        <SearchSkeleton />
+      </>
+    );
   }
 
   if (!query) {
     return (
       <PageShell>
+        <SearchBox query={query} />
         <EmptyState icon={SearchIcon} title="Search for care" description="Enter a doctor, hospital or specialty to get started." />
       </PageShell>
     );
@@ -64,24 +95,14 @@ function SearchResults() {
 
   return (
     <PageShell>
+      <SearchBox query={query} />
       <p className="text-sm text-muted-foreground">
         Results for <span className="font-semibold text-foreground">&ldquo;{query}&rdquo;</span>
       </p>
       {hasResults ? (
         <>
-          {filteredHospitals.length > 0 && (
-            <section className="space-y-4">
-              <SectionTitle title="Hospitals" subtitle={`${filteredHospitals.length} found`} />
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredHospitals.map((hospital) => (
-                  <HospitalCard key={hospital.id} hospital={hospital} />
-                ))}
-              </div>
-            </section>
-          )}
-
           {filteredDoctors.length > 0 && (
-            <section className="space-y-4">
+            <section className="space-y-3">
               <SectionTitle title="Doctors" subtitle={`${filteredDoctors.length} found`} />
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {filteredDoctors.map((doctor) => (
@@ -90,6 +111,17 @@ function SearchResults() {
               </div>
             </section>
           )}
+          {filteredHospitals.length > 0 && (
+            <section className="space-y-3">
+              <SectionTitle title="Hospitals" subtitle={`${filteredHospitals.length} found`} />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+                {filteredHospitals.map((hospital) => (
+                  <HospitalCard key={hospital.id} hospital={hospital} />
+                ))}
+              </div>
+            </section>
+          )}
+
         </>
       ) : (
         <EmptyState

@@ -1,10 +1,10 @@
 
 import { notFound } from 'next/navigation';
-import { Wallet, Hospital as HospitalIcon } from 'lucide-react';
+import { ChevronDown, Wallet, Hospital as HospitalIcon } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import DoctorBooking from './DoctorBooking';
 import { prisma } from '@/lib/prisma';
-import { DetailRow, PageShell, PortalCard, SectionTitle, SpecialtyPill } from '@/components/patient-portal/ui';
+import { PageShell, PortalCard, SectionTitle, SpecialtyPill, initials } from '@/components/patient-portal/ui';
 
 
 async function getDoctorData(doctorId: number) {
@@ -68,53 +68,62 @@ export default async function DoctorProfilePage({
 
   const selectedHospital = doctorHospitals.find(h => h.id === initialHospitalId) || doctorHospitals[0];
 
+  const fee = Number(doctor.consultationFee);
+
   return (
     <PageShell size="wide" className="max-w-5xl">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-1">
-          <PortalCard className="relative overflow-hidden p-6 text-center">
-            <div aria-hidden className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-secondary/10 to-transparent" />
-            <Avatar className="relative mx-auto mb-4 h-24 w-24 shadow-md ring-4 ring-card md:h-28 md:w-28">
-              {doctor.imageUrl && (
-                <AvatarImage src={doctor.imageUrl} alt={doctor.name} className="object-cover" />
-              )}
-              <AvatarFallback className="bg-secondary/10 text-3xl font-semibold text-secondary">
-                {doctor.name.charAt(0)}
-              </AvatarFallback>
-            </Avatar>
-            <h1 className="font-headline text-xl font-bold tracking-tight md:text-2xl">
-              {doctor.name}
-            </h1>
-            <SpecialtyPill className="mt-2 text-sm">{doctor.specialty}</SpecialtyPill>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] lg:items-start lg:gap-6">
+        <div className="space-y-4 lg:sticky lg:top-24">
+          <PortalCard className="p-4 sm:p-5">
+            <div className="flex items-center gap-4">
+              <Avatar className="h-20 w-20 shrink-0 rounded-2xl sm:h-24 sm:w-24">
+                {doctor.imageUrl && <AvatarImage src={doctor.imageUrl} alt={doctor.name} className="object-cover" />}
+                <AvatarFallback className="rounded-2xl bg-gradient-to-br from-secondary/15 to-primary/30 text-2xl font-bold text-secondary">
+                  {initials(doctor.name)}
+                </AvatarFallback>
+              </Avatar>
+              <div className="min-w-0">
+                <h1 className="font-headline text-xl font-bold leading-tight tracking-tight sm:text-2xl">{doctor.name}</h1>
+                <SpecialtyPill className="mt-1.5">{doctor.specialty}</SpecialtyPill>
+              </div>
+            </div>
+            <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
+              <div className="rounded-2xl bg-muted/50 px-3 py-2.5">
+                <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Wallet className="h-3.5 w-3.5" /> Fee
+                </dt>
+                <dd className="mt-0.5 font-bold">{Number.isFinite(fee) ? `${fee.toLocaleString()} ETB` : '—'}</dd>
+              </div>
+              <div className="min-w-0 rounded-2xl bg-muted/50 px-3 py-2.5">
+                <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <HospitalIcon className="h-3.5 w-3.5" /> {doctorHospitals.length > 1 ? `${doctorHospitals.length} hospitals` : 'Hospital'}
+                </dt>
+                <dd className="mt-0.5 truncate font-bold">{selectedHospital?.name ?? '—'}</dd>
+              </div>
+            </dl>
+            {doctor.bio && (
+              <details className="group mt-4 border-t pt-3">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                  About {doctor.name.split(' ').slice(0, 2).join(' ')}
+                  <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
+                </summary>
+                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{doctor.bio}</p>
+              </details>
+            )}
+          </PortalCard>
+        </div>
 
-            <div className="mt-6 space-y-3 border-t pt-5 text-left">
-              {selectedHospital && (
-                <DetailRow icon={HospitalIcon} label="Hospital">{selectedHospital.name}</DetailRow>
-              )}
-              <DetailRow icon={Wallet} label="Consultation fee">
-                <span className="text-base font-bold">{doctor.consultationFee} ETB</span>
-              </DetailRow>
-            </div>
-          </PortalCard>
-          {doctor.bio && (
-            <PortalCard className="p-6">
-              <SectionTitle title="Professional Bio" />
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{doctor.bio}</p>
-            </PortalCard>
-          )}
-        </div>
-        <div className="lg:col-span-2">
-          <PortalCard className="p-5 sm:p-6">
-            <SectionTitle title="Book an Appointment" subtitle="Choose a date and an available time" />
-            <div className="mt-5">
-              <DoctorBooking
-                doctor={{ id: doctor.id }}
-                doctorHospitals={doctorHospitals}
-                searchParams={resolvedSearchParams}
-              />
-            </div>
-          </PortalCard>
-        </div>
+        <PortalCard className="p-4 sm:p-6">
+          <SectionTitle title="Book a visit" subtitle="Pick a day and time that suits you" />
+          <div className="mt-4">
+            <DoctorBooking
+              doctor={{ id: doctor.id }}
+              doctorHospitals={doctorHospitals}
+              searchParams={resolvedSearchParams}
+              consultationFee={doctor.consultationFee}
+            />
+          </div>
+        </PortalCard>
       </div>
     </PageShell>
   );

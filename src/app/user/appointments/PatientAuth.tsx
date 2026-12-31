@@ -1,14 +1,15 @@
-
 'use client';
 
-import { useTransition } from 'react';
+import { useState, useTransition } from 'react';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
+import { ArrowRight, Loader2, Lock, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, Smartphone } from 'lucide-react';
 import { generateAndSendOtp } from './actions';
-import { CenteredCard, PhoneInput, ctaClass } from '@/components/patient-portal/ui';
+import { AuthShell, PhoneField } from '@/components/patient-portal/auth';
+import { ctaClass } from '@/components/patient-portal/ui';
+import { isValidEthiopianMobile, toCanonicalPhone } from '@/lib/phone';
 import { cn } from '@/lib/utils';
 
 export default function PatientAuth() {
@@ -17,61 +18,74 @@ export default function PatientAuth() {
   const searchParams = useSearchParams();
   const { toast } = useToast();
   const [isPending, startTransition] = useTransition();
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState<string>();
+
+  const isValid = isValidEthiopianMobile(phone);
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const phoneInput = formData.get('phone') as string;
-
-    if (!phoneInput || phoneInput.length < 9) {
-      toast({ variant: 'destructive', title: 'Error', description: 'Please enter a valid phone number.' });
+    if (!isValid) {
+      setError(phone.length < 9 ? 'Enter your 9-digit mobile number.' : 'Mobile numbers start with 9 or 7.');
       return;
     }
+    const canonical = toCanonicalPhone(phone);
 
     startTransition(async () => {
-      const result = await generateAndSendOtp(phoneInput);
-      if (result.success) {
-        toast({
-          title: 'OTP Sent',
-          description: 'A verification code has been sent to your phone.',
-        });
-  const params = new URLSearchParams(searchParams);
-  params.set('phone', phoneInput);
-  // Determine redirectUrl: avoid sending users back to profile after login in standalone.
-  // If the current path is the profile page, redirect to the user home instead.
-  const safeRedirect = pathname && pathname.startsWith('/user/profile') ? '/user' : (pathname || '/user');
-  params.set('redirectUrl', safeRedirect);
-  router.push(`/user/verify/otp?${params.toString()}`);
-      } else {
-        toast({ variant: 'destructive', title: 'Error', description: result.message });
+      const result = await generateAndSendOtp(canonical);
+      if (!result.success) {
+        setError(result.message);
+        return;
       }
+      toast({ title: 'Code sent', description: 'Check your messages for a 6-digit code.' });
+      const params = new URLSearchParams(searchParams);
+      params.set('phone', canonical);
+      // Send people back to the page that asked them to sign in, except the
+      // profile page, which would just show the sign-in form again.
+      params.set('redirectUrl', pathname && pathname.startsWith('/user/profile') ? '/user' : pathname || '/user');
+      router.push(`/user/verify/otp?${params.toString()}`);
     });
   };
 
   return (
-    <CenteredCard
+    <AuthShell
       icon={Smartphone}
-      title="Sign in with your phone"
-      description="Enter your phone number to sign in or create an account."
+      title="Sign in"
+      description="Enter your mobile number. We'll text you a 6-digit code."
+      footer="New here? Your account is created automatically."
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <div className="space-y-2">
-          <Label htmlFor="phone">Phone Number</Label>
-          <PhoneInput
+          <Label htmlFor="phone" className="sr-only">
+            Mobile number
+          </Label>
+          <PhoneField
             id="phone"
             name="phone"
-            placeholder="912 345 678"
-            required
+            placeholder="9XX XXX XXX"
+            value={phone}
+            onValueChange={value => {
+              setPhone(value);
+              setError(undefined);
+            }}
+            valid={isValid}
+            error={error}
             disabled={isPending}
+            autoFocus
           />
         </div>
-        <Button type="submit" className={cn(ctaClass, 'w-full')} variant="brand" disabled={isPending}>
-          {isPending ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending...</> : 'Send Code'}
+        <Button type="submit" variant="brand" className={cn(ctaClass, 'group h-12 w-full rounded-2xl text-base')} disabled={isPending}>
+          {isPending ? (
+            <>
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending code…
+            </>
+          ) : (
+            <>
+              Send code <ArrowRight className="ml-2 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            </>
+          )}
         </Button>
       </form>
-      <p className="mt-4 text-center text-xs text-muted-foreground">
-        We’ll send a one-time code to verify your number.
-      </p>
-    </CenteredCard>
+    </AuthShell>
   );
 }

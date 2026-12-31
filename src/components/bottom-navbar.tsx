@@ -3,127 +3,90 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Home, Stethoscope, UserCircle, CalendarCheck, Hospital } from 'lucide-react';
+import { BookingsIcon, DoctorIcon, HomeIcon, HospitalIcon, ProfileIcon } from '@/components/patient-portal/nav-icons';
 import { cn } from '@/lib/utils';
 
 const allNavLinks = [
-  { href: '/user', label: 'Home', icon: Home },
-  { href: '/user/doctors', label: 'Doctors', icon: Stethoscope },
-  { href: '/user/hospitals', label: 'Hospitals', icon: Hospital },
-  { href: '/user/appointments', label: 'Bookings', icon: CalendarCheck },
-  { href: '/user/profile', label: 'Profile', icon: UserCircle },
+  { href: '/user', label: 'Home', icon: HomeIcon },
+  { href: '/user/doctors', label: 'Doctors', icon: DoctorIcon },
+  { href: '/user/hospitals', label: 'Hospitals', icon: HospitalIcon },
+  { href: '/user/appointments', label: 'Bookings', icon: BookingsIcon },
+  { href: '/user/profile', label: 'Profile', icon: ProfileIcon },
 ];
 
+/** Mini-app users have no Profile page: their identity comes from the Super App. */
+export const navLinksFor = (hasMiniAppSession: boolean) =>
+  hasMiniAppSession ? allNavLinks.filter(link => link.href !== '/user/profile') : allNavLinks;
+
+export const isNavLinkActive = (href: string, pathname: string) =>
+  href === '/user' ? pathname === '/user' : pathname.startsWith(href);
+
+/** Phone-only tab bar; wider screens use the links in the header instead. */
 export default function BottomNavbar({ hasMiniAppSession }: { hasMiniAppSession: boolean }) {
   const pathname = usePathname();
   const [keyboardOpen, setKeyboardOpen] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
-    // ✅ Detect if device is mobile
-    const checkIsMobile = () =>
-      setIsMobile(
-        typeof window !== 'undefined' &&
-          window.matchMedia &&
-          window.matchMedia('(max-width: 768px)').matches
-      );
-    checkIsMobile();
-    window.addEventListener('resize', checkIsMobile);
-
-    // ✅ Use VisualViewport to detect keyboard open/close
-    const vv = typeof window !== 'undefined' ? (window as any).visualViewport : null;
-    const threshold = 120; // pixels of viewport shrinkage to detect keyboard
-
+    // Hide the bar while the on-screen keyboard is up, so it does not cover the field being typed in.
+    const vv = window.visualViewport;
     const detectKeyboard = () => {
-      if (!vv) return;
-      const diff = window.innerHeight - vv.height;
-      setKeyboardOpen(diff > threshold);
+      if (vv) setKeyboardOpen(window.innerHeight - vv.height > 120);
     };
-
-    if (vv) {
-      vv.addEventListener('resize', detectKeyboard);
-      vv.addEventListener('scroll', detectKeyboard);
-      detectKeyboard();
-    }
-
-    // ✅ Fallback for browsers without visualViewport
     const onFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
       const tag = target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || target.getAttribute('contenteditable') === 'true') {
-        setKeyboardOpen(true);
-      }
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) setKeyboardOpen(true);
     };
     const onFocusOut = () => setKeyboardOpen(false);
 
+    vv?.addEventListener('resize', detectKeyboard);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
-
-    // Cleanup
     return () => {
-      window.removeEventListener('resize', checkIsMobile);
-      if (vv) {
-        vv.removeEventListener('resize', detectKeyboard);
-        vv.removeEventListener('scroll', detectKeyboard);
-      }
+      vv?.removeEventListener('resize', detectKeyboard);
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
     };
   }, []);
 
-  // ✅ Hide navbar outside of /user routes
-  if (!pathname.startsWith('/user')) {
-    return null;
-  }
-
-  const navLinks = hasMiniAppSession
-    ? allNavLinks.filter(link => link.label !== 'Profile')
-    : allNavLinks;
+  if (!pathname.startsWith('/user')) return null;
+  const navLinks = navLinksFor(hasMiniAppSession);
 
   return (
     <nav
+      aria-label="Main"
+      aria-hidden={keyboardOpen}
       className={cn(
-        'fixed bottom-0 left-0 z-50 w-full h-20 bg-card/95 backdrop-blur border-t shadow-[0_-4px_20px_-8px_rgba(0,0,0,0.12)] pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-in-out',
-        isMobile && keyboardOpen ? 'translate-y-[120%]' : 'translate-y-0'
+        'fixed inset-x-0 bottom-0 z-50 bg-background/90 pb-[env(safe-area-inset-bottom)] shadow-[0_-1px_0_hsl(30_20%_40%/0.05),0_-8px_24px_-12px_hsl(30_30%_25%/0.28)] backdrop-blur-xl transition-transform duration-300 ease-out md:hidden',
+        keyboardOpen ? 'translate-y-full' : 'translate-y-0'
       )}
-      aria-hidden={isMobile && keyboardOpen}
     >
-      <div
-        className={cn(
-          'grid h-full max-w-lg mx-auto font-medium',
-          hasMiniAppSession ? 'grid-cols-4' : 'grid-cols-5'
-        )}
-      >
+      <div className="mx-auto grid h-16 max-w-lg" style={{ gridTemplateColumns: `repeat(${navLinks.length}, minmax(0, 1fr))` }}>
         {navLinks.map(({ href, label, icon: Icon }) => {
-          const isActive =
-            (href === '/user' && pathname === '/user') ||
-            (href !== '/user' && pathname.startsWith(href));
+          const isActive = isNavLinkActive(href, pathname);
           return (
             <Link
-              key={label}
+              key={href}
               href={href}
+              aria-current={isActive ? 'page' : undefined}
               className={cn(
-                'inline-flex flex-col items-center justify-center gap-1 px-2 group transition-colors duration-200',
-                isActive ? 'text-secondary' : 'text-muted-foreground hover:text-foreground'
+                'group flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors',
+                isActive ? 'font-semibold text-[hsl(28_45%_16%)]' : 'font-medium text-[hsl(28_10%_48%)] active:text-[hsl(28_45%_16%)]'
               )}
             >
-              <div
-                className={cn(
-                  'flex items-center justify-center h-8 w-14 rounded-full transition-all duration-300',
-                  isActive ? 'bg-secondary/10' : 'group-hover:bg-muted'
-                )}
-              >
-                <Icon className="w-5 h-5" />
-              </div>
+              {/* The current tab sits in a soft gold pill, matching the portal's buttons. */}
               <span
                 className={cn(
-                  'text-xs text-center',
-                  isActive && 'font-semibold'
+                  'flex h-8 w-14 items-center justify-center rounded-full transition-all duration-200',
+                  isActive
+                    ? 'bg-gradient-to-br from-[hsl(46_95%_80%)] to-[hsl(42_90%_66%)] shadow-[0_2px_8px_-2px_hsl(40_80%_45%/0.45)]'
+                    : 'group-active:bg-[hsl(43_90%_70%/0.2)]'
                 )}
               >
-                {label}
+                <Icon active={isActive} className="h-[22px] w-[22px]" />
               </span>
+              <span>{label}</span>
             </Link>
           );
         })}

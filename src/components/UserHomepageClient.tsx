@@ -1,401 +1,302 @@
-
 'use client';
 
-import { useState, useEffect, useContext } from 'react';
+import { useState, useEffect, useContext, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { Stethoscope, ArrowRight, Building, Heart, Brain, Bone, Baby, Smile, Sparkles, Search, Hospital, CalendarCheck, MapPin, User as UserIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import {
+  Building2,
+  ChevronRight,
+  LayoutGrid,
+  Search,
+} from 'lucide-react';
 import type { Hospital as HospitalType, Doctor } from '@prisma/client';
-import { Card, CardContent } from '@/components/ui/card';
-import { Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious } from '@/components/ui/carousel';
-import { cn } from '@/lib/utils';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { cn } from '@/lib/utils';
 import { useDebounce } from '@/hooks/use-debounce';
-import Autoplay from "embla-carousel-autoplay";
-import { type ImagePlaceholder } from '@/lib/placeholder-images';
 import { PatientContext } from '@/context/PatientContext';
-import { HospitalCard, hideNativeClear, initials } from '@/components/patient-portal/ui';
-
-const actionIcons: { [key: string]: React.ElementType } = {
-  Hospital: Hospital,
-  Stethoscope: Stethoscope,
-  CalendarCheck: CalendarCheck,
-  User: UserIcon,
-}
-
-const specialtyIcons: { [key: string]: React.ElementType } = {
-  Cardiology: Heart,
-  Neurology: Brain,
-  Pediatrics: Baby,
-  Orthopedics: Bone,
-  Dentistry: Smile,
-  Dermatology: Sparkles,
-};
-
-
-type SearchResult = {
-  doctors: PublicDoctor[];
-  hospitals: PublicHospital[];
-  specialties: string[];
-};
-
-function Highlight({ text, highlight }: { text: string; highlight: string }) {
-  if (!highlight.trim()) {
-    return <span className="text-foreground/80">{text}</span>;
-  }
-  const regex = new RegExp(`(${highlight})`, 'gi');
-  const parts = text.split(regex);
-  return (
-    <span className="text-foreground/80">
-      {parts.map((part, i) =>
-        regex.test(part) ? (
-          <strong key={i} className="font-bold text-secondary">
-            {part}
-          </strong>
-        ) : (
-          part
-        )
-      )}
-    </span>
-  );
-}
+import { SpecialtyBadge } from '@/components/patient-portal/specialty-icons';
+import { HeroBackdrop } from '@/components/patient-portal/hero-backdrop';
+import { DoctorRow, HospitalCard, SectionTitle, hideNativeClear, initials, scrollRowClass } from '@/components/patient-portal/ui';
 
 type PublicHospital = Pick<HospitalType, 'id' | 'name' | 'city' | 'imageUrl'>;
 type PublicDoctor = Pick<Doctor, 'id' | 'name' | 'specialty' | 'imageUrl'>;
 
 type UserHomepageClientProps = {
-    heroImage?: ImagePlaceholder;
-    quickActions: { href: string; label: string; description: string; icon: string; color: string; }[];
-    topHospitals: PublicHospital[];
-    featuredDoctors: PublicDoctor[];
-    allData: { doctors: PublicDoctor[]; hospitals: PublicHospital[]; specialties: string[] };
-    hasMiniAppSession: boolean;
+  topHospitals: PublicHospital[];
+  featuredDoctors: PublicDoctor[];
+  allData: { doctors: PublicDoctor[]; hospitals: PublicHospital[]; specialties: string[] };
+};
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function Highlight({ text, highlight }: { text: string; highlight: string }) {
+  const term = highlight.trim();
+  if (!term) return <>{text}</>;
+  const parts = text.split(new RegExp(`(${escapeRegExp(term)})`, 'gi'));
+  return (
+    <>
+      {parts.map((part, i) =>
+        part.toLowerCase() === term.toLowerCase() ? (
+          <mark key={i} className="bg-transparent font-bold text-secondary">
+            {part}
+          </mark>
+        ) : (
+          part
+        )
+      )}
+    </>
+  );
 }
 
-export default function UserHomepageClient({ heroImage, quickActions, topHospitals, featuredDoctors, allData, hasMiniAppSession }: UserHomepageClientProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const debouncedSearchQuery = useDebounce(searchQuery, 300);
-  const [searchResults, setSearchResults] = useState<SearchResult | null>(null);
-  const [isSearching, setIsSearching] = useState(false);
-  const [showResults, setShowResults] = useState(false);
-  
-  const [hospitalApi, setHospitalApi] = useState<any>();
-  const [doctorApi, setDoctorApi] = useState<any>();
-  const [currentHospitalSlide, setCurrentHospitalSlide] = useState(0);
-  const [currentDoctorSlide, setCurrentDoctorSlide] = useState(0);
+function SuggestionGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <li>
+      <p className="px-4 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{title}</p>
+      <ul>{children}</ul>
+    </li>
+  );
+}
 
+function Suggestion({ href, onPick, leading, title, subtitle }: { href: string; onPick: (href: string) => void; leading: React.ReactNode; title: React.ReactNode; subtitle?: string }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onMouseDown={e => e.preventDefault()}
+        onClick={() => onPick(href)}
+        className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted/70 active:bg-muted"
+      >
+        {leading}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium">{title}</p>
+          {subtitle && <p className="truncate text-xs text-muted-foreground">{subtitle}</p>}
+        </div>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" />
+      </button>
+    </li>
+  );
+}
+
+function HomeSearch({ allData }: { allData: UserHomepageClientProps['allData'] }) {
   const router = useRouter();
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const debounced = useDebounce(query, 150);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const results = useMemo(() => {
+    const q = debounced.trim().toLowerCase();
+    if (!q) return null;
+    return {
+      specialties: allData.specialties.filter(s => s.toLowerCase().includes(q)).slice(0, 4),
+      hospitals: allData.hospitals.filter(h => h.name.toLowerCase().includes(q) || h.city.toLowerCase().includes(q)).slice(0, 4),
+      doctors: allData.doctors.filter(d => d.name.toLowerCase().includes(q)).slice(0, 5),
+    };
+  }, [debounced, allData]);
+
+  const hasResults = !!results && (results.specialties.length + results.hospitals.length + results.doctors.length > 0);
+
+  const pick = (href: string) => {
+    setOpen(false);
+    inputRef.current?.blur();
+    router.push(href);
+  };
+
+  return (
+    <div className="relative">
+      <form
+        role="search"
+        onSubmit={e => {
+          e.preventDefault();
+          if (query.trim()) pick(`/user/search?q=${encodeURIComponent(query.trim())}`);
+        }}
+      >
+        <Search className="pointer-events-none absolute left-4 top-1/2 z-10 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
+        <input
+          ref={inputRef}
+          type="search"
+          enterKeyHint="search"
+          aria-label="Search doctors, hospitals or specialties"
+          placeholder="Doctor, hospital or specialty"
+          value={query}
+          onChange={e => {
+            setQuery(e.target.value);
+            setOpen(true);
+          }}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          className={cn(
+            'h-12 w-full rounded-2xl bg-card pl-12 pr-4 text-base text-foreground shadow-lg shadow-[hsl(28_40%_30%/0.10)] outline-none ring-1 ring-black/[0.06] transition-shadow placeholder:text-muted-foreground/70 focus:ring-4 focus:ring-secondary/20 md:h-14',
+            hideNativeClear
+          )}
+        />
+      </form>
+
+      {open && results && (
+        <div className="absolute inset-x-0 z-50 mt-2 overflow-hidden rounded-2xl bg-card text-left text-foreground shadow-2xl ring-1 ring-black/5 animate-in fade-in-0 slide-in-from-top-1">
+          {hasResults ? (
+            <ul className="max-h-[60vh] overflow-y-auto pb-2">
+              {results.specialties.length > 0 && (
+                <SuggestionGroup title="Specialties">
+                  {results.specialties.map(specialty => (
+                    <Suggestion
+                      key={specialty}
+                      href={`/user/doctors?specialty=${encodeURIComponent(specialty)}`}
+                      onPick={pick}
+                      leading={<SpecialtyBadge specialty={specialty} className="h-9 w-9 rounded-xl" iconClassName="h-[18px] w-[18px]" />}
+                      title={<Highlight text={specialty} highlight={debounced} />}
+                    />
+                  ))}
+                </SuggestionGroup>
+              )}
+              {results.hospitals.length > 0 && (
+                <SuggestionGroup title="Hospitals">
+                  {results.hospitals.map(hospital => (
+                    <Suggestion
+                      key={hospital.id}
+                      href={`/user/hospitals/${hospital.id}`}
+                      onPick={pick}
+                      leading={<span className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary/10 text-secondary"><Building2 className="h-4 w-4" /></span>}
+                      title={<Highlight text={hospital.name} highlight={debounced} />}
+                      subtitle={hospital.city}
+                    />
+                  ))}
+                </SuggestionGroup>
+              )}
+              {results.doctors.length > 0 && (
+                <SuggestionGroup title="Doctors">
+                  {results.doctors.map(doctor => (
+                    <Suggestion
+                      key={doctor.id}
+                      href={`/user/doctors/${doctor.id}`}
+                      onPick={pick}
+                      leading={
+                        <Avatar className="h-9 w-9 rounded-xl">
+                          {doctor.imageUrl && <AvatarImage src={doctor.imageUrl} alt="" className="object-cover" />}
+                          <AvatarFallback className="rounded-xl bg-secondary/10 text-xs font-bold text-secondary">{initials(doctor.name)}</AvatarFallback>
+                        </Avatar>
+                      }
+                      title={<Highlight text={doctor.name} highlight={debounced} />}
+                      subtitle={doctor.specialty}
+                    />
+                  ))}
+                </SuggestionGroup>
+              )}
+            </ul>
+          ) : (
+            <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+              Nothing matches &ldquo;{debounced}&rdquo;. Try a doctor&apos;s name, a hospital or a specialty.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function UserHomepageClient({ topHospitals, featuredDoctors, allData }: UserHomepageClientProps) {
   const { patient } = useContext(PatientContext);
+  const [firstName, setFirstName] = useState('');
+  useEffect(() => setFirstName(patient?.name?.trim().split(/\s+/)[0] ?? ''), [patient]);
 
-  useEffect(() => {
-    if (!hospitalApi) return;
-    const onSelect = () => {
-      setCurrentHospitalSlide(hospitalApi.selectedScrollSnap());
-    };
-    hospitalApi.on("select", onSelect);
-    // Set initial value
-    onSelect();
-    return () => hospitalApi.off("select", onSelect);
-  }, [hospitalApi]);
-
-  useEffect(() => {
-    if (!doctorApi) return;
-    const onSelect = () => {
-      setCurrentDoctorSlide(doctorApi.selectedScrollSnap());
-    };
-    doctorApi.on("select", onSelect);
-    // Set initial value
-    onSelect();
-    return () => doctorApi.off("select", onSelect);
-  }, [doctorApi]);
-
-
-  useEffect(() => {
-    if (debouncedSearchQuery) {
-      setShowResults(true);
-      setIsSearching(true);
-      const lowercasedQuery = debouncedSearchQuery.toLowerCase();
-      
-      const filteredHospitals = allData.hospitals.filter(h => h.name.toLowerCase().includes(lowercasedQuery));
-      const filteredDoctors = allData.doctors.filter(d => d.name.toLowerCase().includes(lowercasedQuery));
-      const filteredSpecialties = allData.specialties.filter(s => s.toLowerCase().includes(lowercasedQuery));
-
-      setSearchResults({
-        hospitals: filteredHospitals,
-        doctors: filteredDoctors,
-        specialties: filteredSpecialties,
-      });
-      setIsSearching(false);
-    } else {
-      setShowResults(false);
-      setSearchResults(null);
-    }
-  }, [debouncedSearchQuery, allData]);
-
-  const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (searchQuery.trim()) {
-      setShowResults(false);
-      router.push(`/user/search?q=${encodeURIComponent(searchQuery.trim())}`);
-    }
-  };
-  
-  const handleSuggestionClick = (name: string, url: string) => {
-    setSearchQuery(name);
-    setShowResults(false);
-    router.push(url);
-  };
-  
-  const hasResults = searchResults && (searchResults.doctors.length > 0 || searchResults.hospitals.length > 0 || searchResults.specialties.length > 0);
-
-  const featuredSpecialties = allData.specialties
-    .filter((s, i, all) => all.findIndex(o => o.trim().toLowerCase() === s.trim().toLowerCase()) === i)
-    .slice(0, 8);
+  const specialties = useMemo(
+    () =>
+      allData.specialties
+        .map(s => s.trim())
+        .filter((s, i, all) => s && all.findIndex(o => o.toLowerCase() === s.toLowerCase()) === i)
+        .slice(0, 11),
+    [allData.specialties]
+  );
+  // Desktop shows hospitals three to a row: only whole rows, so no gap at the end.
+  const desktopHospitalCount = topHospitals.length < 3 ? topHospitals.length : topHospitals.length - (topHospitals.length % 3);
+  // Rows of four on phones, counting the "All" tile: 3 or 7 specialties.
+  const mobileSpecialtyCount = specialties.length >= 7 ? 7 : specialties.length >= 3 ? 3 : specialties.length;
 
   return (
     <div className="flex flex-col">
-      {/* Hero: brand gradient instead of a photo, so text contrast never depends on an image */}
-      <div className="relative rounded-b-[2rem] bg-gradient-to-br from-[hsl(var(--primary-foreground))] via-[hsl(28_38%_28%)] to-secondary">
-        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-b-[2rem]">
-          <div className="absolute -top-24 -right-20 h-72 w-72 rounded-full bg-primary/30 blur-3xl" />
-          <div className="absolute -bottom-28 -left-16 h-64 w-64 rounded-full bg-primary/20 blur-3xl" />
-          <Stethoscope className="absolute right-6 top-8 h-28 w-28 rotate-12 text-white/[0.06]" />
-        </div>
-
-        <section className="relative mx-auto max-w-3xl px-5 pt-8 pb-24 text-white sm:text-center">
-          <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-primary ring-1 ring-white/15">
-            Book your visit in minutes
-          </span>
-          <h1 className="mt-4 font-headline text-3xl font-bold leading-tight tracking-tight sm:text-4xl">
-            How are you feeling <span className="text-primary">today?</span>
+      {/* Hero: sits under the transparent header; light honeycomb, and search first. */}
+      <section className="relative isolate -mt-14 rounded-b-[28px] pb-7 pt-[4.5rem] md:-mt-16 md:rounded-b-[40px] md:pb-14 md:pt-28">
+        <HeroBackdrop className="rounded-b-[28px] md:rounded-b-[40px]" />
+        <div className="mx-auto max-w-2xl px-4 md:text-center">
+          <h1 className="font-headline text-2xl font-bold leading-tight tracking-tight text-[hsl(28_45%_16%)] md:text-5xl">
+            {firstName ? <>Hi {firstName},<br className="md:hidden" /> </> : null}
+            <span className="bg-gradient-to-r from-[hsl(28_45%_34%)] to-[hsl(36_75%_42%)] bg-clip-text text-transparent">
+              {firstName ? 'how can we help?' : 'Find the right doctor'}
+            </span>
           </h1>
-          <p className="mt-2 text-white/75">Find trusted doctors and hospitals near you.</p>
-
-          <div className="relative mx-auto mt-6 max-w-xl">
-            <form onSubmit={handleSearchSubmit}>
-              <Search className="absolute left-4 top-1/2 z-10 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                type="search"
-                placeholder="Search doctors, hospitals, or specialties…"
-                className={cn("h-14 w-full rounded-2xl border-0 bg-card pl-12 pr-4 text-base text-foreground shadow-xl shadow-black/20 focus-visible:ring-4 focus-visible:ring-white/40 focus-visible:ring-offset-0", hideNativeClear)}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onBlur={() => setTimeout(() => setShowResults(false), 200)}
-                onFocus={() => { if (debouncedSearchQuery) setShowResults(true); }}
-              />
-            </form>
-            {showResults && (
-              <div className="absolute z-50 mt-2 w-full overflow-hidden rounded-2xl border bg-card text-left text-foreground shadow-2xl">
-                {isSearching ? (
-                  <div className="p-4 text-center text-muted-foreground">Searching...</div>
-                ) : hasResults ? (
-                  <ul className="max-h-96 divide-y overflow-y-auto">
-                    {searchResults.specialties.length > 0 && (
-                      <>
-                        <li className="bg-muted/60 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Specialties</li>
-                        {searchResults.specialties.map(specialty => {
-                          const Icon = specialtyIcons[specialty] || Stethoscope;
-                          return (
-                            <li key={specialty}>
-                              <button onClick={() => handleSuggestionClick(specialty, `/user/doctors?specialty=${specialty}`)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/60">
-                                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-secondary/10 text-secondary"><Icon className="h-4 w-4" /></span>
-                                <span className="text-sm font-medium"><Highlight text={specialty} highlight={debouncedSearchQuery} /></span>
-                              </button>
-                            </li>
-                          )
-                        })}
-                      </>
-                    )}
-                    {searchResults.hospitals.length > 0 && (
-                      <>
-                        <li className="bg-muted/60 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Hospitals</li>
-                        {searchResults.hospitals.map(hospital => (
-                          <li key={`h-${hospital.id}`}>
-                            <button onClick={() => handleSuggestionClick(hospital.name, `/user/hospitals/${hospital.id}`)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/60">
-                              <Avatar className="h-8 w-8 rounded-lg"><AvatarFallback className="rounded-lg bg-secondary/10 text-secondary"><Building className="h-4 w-4" /></AvatarFallback></Avatar>
-                              <div>
-                                <p className="text-sm font-medium"><Highlight text={hospital.name} highlight={debouncedSearchQuery} /></p>
-                                <p className="text-xs text-muted-foreground">{hospital.city}</p>
-                              </div>
-                            </button>
-                          </li>
-                        ))}
-                      </>
-                    )}
-                    {searchResults.doctors.length > 0 && (
-                      <>
-                        <li className="bg-muted/60 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Doctors</li>
-                        {searchResults.doctors.map(doctor => (
-                          <li key={`d-${doctor.id}`}>
-                            <button onClick={() => handleSuggestionClick(doctor.name, `/user/doctors/${doctor.id}`)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/60">
-                              <Avatar className="h-8 w-8"><AvatarFallback className="bg-secondary/10 text-secondary">{doctor.name.charAt(0)}</AvatarFallback></Avatar>
-                              <div>
-                                <p className="text-sm font-medium"><Highlight text={doctor.name} highlight={debouncedSearchQuery} /></p>
-                                <p className="text-xs text-muted-foreground">{doctor.specialty}</p>
-                              </div>
-                            </button>
-                          </li>
-                        ))}
-                      </>
-                    )}
-                  </ul>
-                ) : (
-                  <div className="p-4 text-center text-sm text-muted-foreground">
-                    No results for "{debouncedSearchQuery}"
-                  </div>
-                )}
-              </div>
-            )}
+          <p className="mt-1.5 text-sm text-[hsl(28_20%_35%)] md:mt-3 md:text-lg">Book trusted doctors and hospitals in minutes.</p>
+          <div className="mt-4 md:mt-8">
+            <HomeSearch allData={allData} />
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
-      {/* Quick actions: one floating card overlapping the hero */}
-      <section className="relative z-20 -mt-12 px-4">
-        <div className={cn(
-          "mx-auto grid max-w-4xl divide-x divide-border overflow-hidden rounded-2xl border bg-card shadow-lg shadow-black/5",
-          hasMiniAppSession ? "grid-cols-3" : "grid-cols-4"
-        )}>
-          {quickActions.map(({ href, label, description, icon, color }) => {
-            const Icon = actionIcons[icon] || Stethoscope;
-            return (
+      <div className="mx-auto w-full max-w-6xl space-y-8 px-4 pb-4 pt-6 md:space-y-10 md:pt-10">
+        {specialties.length > 0 && (
+          <section className="space-y-4">
+            <SectionTitle title="Specialties" />
+            {/* Phones: a 4-wide icon grid. Larger screens: one row of pills, whatever the count. */}
+            <div className="grid grid-cols-4 gap-x-3 gap-y-4 md:flex md:flex-wrap md:gap-2.5">
+              {specialties.map((specialty, i) => {
+                return (
+                  <Link
+                    key={specialty}
+                    href={`/user/doctors?specialty=${encodeURIComponent(specialty)}`}
+                    className={cn(
+                      'group flex-col items-center gap-1.5 text-center md:flex-row md:gap-2.5 md:rounded-2xl md:bg-card md:py-2 md:pl-2 md:pr-4 md:ring-1 md:ring-black/[0.05] md:transition-all md:hover:shadow-md md:hover:ring-[hsl(40_80%_58%/0.55)]',
+                      // Phones: keep whole rows of four, the "All" tile covers the rest.
+                      i >= mobileSpecialtyCount ? 'hidden md:flex' : 'flex'
+                    )}
+                  >
+                    <SpecialtyBadge
+                      specialty={specialty}
+                      className="aspect-square w-full max-w-[64px] rounded-[20px] transition-transform duration-200 group-hover:-translate-y-0.5 group-active:scale-95 md:h-9 md:w-9 md:rounded-xl md:group-hover:translate-y-0"
+                      iconClassName="h-[26px] w-[26px] md:h-[18px] md:w-[18px]"
+                    />
+                    <span className="line-clamp-2 w-full text-xs font-medium leading-tight text-[hsl(28_20%_30%)] md:w-auto md:whitespace-nowrap md:text-sm md:font-semibold md:text-foreground">{specialty}</span>
+                  </Link>
+                );
+              })}
               <Link
-                href={href}
-                key={label}
-                className="group flex flex-col items-center gap-2 px-2 py-4 text-center transition-colors hover:bg-muted/50 sm:flex-row sm:gap-3 sm:px-5 sm:py-5 sm:text-left"
+                href="/user/doctors"
+                className="group flex flex-col items-center gap-1.5 text-center md:flex-row md:gap-2 md:rounded-2xl md:bg-gradient-to-br md:from-[hsl(46_95%_80%)] md:to-[hsl(41_88%_64%)] md:px-4 md:py-2 md:text-[hsl(28_45%_16%)] md:shadow-sm md:transition-shadow md:hover:shadow-md"
               >
-                <div className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors group-hover:bg-secondary group-hover:text-secondary-foreground", color)}>
-                  <Icon className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-foreground sm:text-sm">{label}</p>
-                  <p className="hidden truncate text-xs text-muted-foreground sm:block">{description}</p>
-                </div>
+                <span className="flex aspect-square w-full max-w-[64px] items-center justify-center rounded-[20px] bg-gradient-to-br from-[hsl(46_95%_80%)] to-[hsl(41_88%_64%)] text-[hsl(28_45%_16%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] ring-1 ring-inset ring-[hsl(40_80%_55%/0.35)] transition-transform duration-200 group-hover:-translate-y-0.5 group-active:scale-95 md:aspect-auto md:h-auto md:w-auto md:bg-none md:shadow-none md:ring-0 md:group-hover:translate-y-0">
+                  <LayoutGrid className="h-[24px] w-[24px] md:h-[18px] md:w-[18px]" strokeWidth={1.8} />
+                </span>
+                <span className="text-xs font-semibold text-[hsl(28_45%_16%)] md:text-sm"><span className="md:hidden">All</span><span className="hidden md:inline">All specialties</span></span>
               </Link>
-            )
-          })}
-        </div>
-      </section>
+            </div>
+          </section>
+        )}
 
-      {featuredSpecialties.length > 0 && (
-        <section className="mx-auto w-full max-w-6xl px-4 pt-8">
-          <SectionHeader title="Browse by specialty" />
-          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {featuredSpecialties.map(specialty => {
-              const Icon = specialtyIcons[specialty] || Stethoscope;
-              return (
-                <Link
-                  key={specialty}
-                  href={`/user/doctors?specialty=${encodeURIComponent(specialty)}`}
-                  className="flex shrink-0 items-center gap-2 rounded-full border bg-card px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:border-secondary/40 hover:bg-secondary/5"
+        {topHospitals.length > 0 && (
+          <section className="space-y-4">
+            <SectionTitle title="Popular hospitals" href="/user/hospitals" />
+            <div className={cn(scrollRowClass, 'gap-3 md:mx-0 md:grid md:grid-cols-3 md:gap-4 md:overflow-visible md:px-0')}>
+              {topHospitals.map((hospital, i) => (
+                <div
+                  key={hospital.id}
+                  className={cn('w-[78%] shrink-0 snap-start sm:w-[46%] md:w-auto', i >= desktopHospitalCount && 'md:hidden')}
                 >
-                  <Icon className="h-4 w-4 text-secondary" />
-                  {specialty}
-                </Link>
-              );
-            })}
-          </div>
-        </section>
-      )}
+                  <HospitalCard hospital={hospital} layout="card" />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
-      <section className="mx-auto w-full max-w-6xl pt-8">
-        <div className="px-4">
-          <SectionHeader title="Top Hospitals" subtitle="Most booked by patients" href="/user/hospitals" />
-        </div>
-        <Carousel
-          setApi={setHospitalApi}
-          opts={{ align: 'start' }}
-          plugins={[Autoplay({ delay: 5000, stopOnInteraction: true })]}
-          className="w-full"
-        >
-          <CarouselContent className="-ml-3 px-4">
-            {topHospitals.map(hospital => (
-              <CarouselItem key={hospital.id} className="basis-[85%] pl-3 sm:basis-1/2 lg:basis-1/3">
-                <HospitalCard hospital={hospital} />
-              </CarouselItem>
-            ))}
-          </CarouselContent>
-          <CarouselPrevious variant="brandOutline" className="left-2 hidden shadow-md md:inline-flex" />
-          <CarouselNext variant="brandOutline" className="right-2 hidden shadow-md md:inline-flex" />
-        </Carousel>
-        <SlideDots count={topHospitals.length} current={currentHospitalSlide} onSelect={(i) => hospitalApi?.scrollTo(i)} />
-      </section>
-
-      <section className="mx-auto w-full max-w-6xl pt-6 pb-4">
-        <div className="px-4">
-          <SectionHeader title="Featured Doctors" subtitle="Available for booking" href="/user/doctors" />
-        </div>
-        <Carousel
-          setApi={setDoctorApi}
-          opts={{ align: 'start' }}
-          plugins={[Autoplay({ delay: 5000, stopOnInteraction: true })]}
-          className="w-full"
-        >
-          <CarouselContent className="-ml-3 px-4">
-            {featuredDoctors.map(doctor => (
-              <CarouselItem key={doctor.id} className="basis-[46%] pl-3 sm:basis-1/3 md:basis-1/4 lg:basis-1/5">
-                <Card className="relative flex h-full flex-col items-center overflow-hidden rounded-2xl border-0 p-4 text-center shadow-sm ring-1 ring-border transition-all duration-300 hover:-translate-y-1 hover:shadow-lg">
-                  <div aria-hidden className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-secondary/10 to-transparent" />
-                  <Avatar className="relative mb-3 h-20 w-20 shadow-sm ring-4 ring-card">
-                    {doctor.imageUrl && (
-                      <AvatarImage src={doctor.imageUrl} alt={doctor.name} className="object-cover" />
-                    )}
-                    <AvatarFallback className="bg-secondary/10 text-xl font-semibold text-secondary">{initials(doctor.name)}</AvatarFallback>
-                  </Avatar>
-                  <div className="mb-3 w-full flex-grow">
-                    <h3 title={doctor.name} className="line-clamp-2 text-sm font-bold text-foreground">{doctor.name}</h3>
-                    <span className="mt-1 inline-block max-w-full truncate rounded-full bg-secondary/10 px-2.5 py-0.5 text-xs font-medium text-secondary">{doctor.specialty}</span>
-                  </div>
-                  <Button asChild size="sm" variant="brand" className="h-9 w-full rounded-xl font-semibold">
-                    <Link href={`/user/doctors/${doctor.id}`}>Book Now</Link>
-                  </Button>
-                </Card>
-              </CarouselItem>
-            ))}
-          </CarouselContent>
-          <CarouselPrevious variant="brandOutline" className="left-2 hidden shadow-md md:inline-flex" />
-          <CarouselNext variant="brandOutline" className="right-2 hidden shadow-md md:inline-flex" />
-        </Carousel>
-        <SlideDots count={featuredDoctors.length} current={currentDoctorSlide} onSelect={(i) => doctorApi?.scrollTo(i)} />
-      </section>
-    </div>
-  );
-}
-
-function SectionHeader({ title, subtitle, href }: { title: string; subtitle?: string; href?: string }) {
-  return (
-    <div className="mb-4 flex items-end justify-between gap-4">
-      <div>
-        <h2 className="font-headline text-xl font-bold tracking-tight">{title}</h2>
-        {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
+        {featuredDoctors.length > 0 && (
+          <section className="space-y-4">
+            <SectionTitle title="Doctors you can book" href="/user/doctors" />
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {featuredDoctors.map(doctor => (
+                <DoctorRow key={doctor.id} doctor={doctor} href={`/user/doctors/${doctor.id}`} />
+              ))}
+            </div>
+          </section>
+        )}
       </div>
-      {href && (
-        <Link href={href} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-secondary/10 px-3 py-1.5 text-xs font-semibold text-secondary transition-colors hover:bg-secondary/15">
-          See all <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
-      )}
-    </div>
-  );
-}
-
-function SlideDots({ count, current, onSelect }: { count: number; current: number; onSelect: (index: number) => void }) {
-  if (count < 2) return null;
-  return (
-    <div className="flex justify-center gap-1.5 py-3">
-      {Array.from({ length: count }).map((_, index) => (
-        <button
-          key={index}
-          aria-label={`Go to slide ${index + 1}`}
-          onClick={() => onSelect(index)}
-          className={cn(
-            "h-1.5 rounded-full transition-all duration-300",
-            index === current ? "w-6 bg-secondary" : "w-1.5 bg-secondary/20"
-          )}
-        />
-      ))}
     </div>
   );
 }

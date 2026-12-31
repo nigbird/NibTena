@@ -2,30 +2,22 @@ import { z } from 'zod';
 import { format, parse } from 'date-fns';
 import { prisma } from '@/lib/prisma';
 import { getAvailableTimeWindows } from '@/app/user/doctors/[id]/actions';
+import { toCanonicalPhone } from '@/lib/phone';
 
 // Shared by the Super App (actions.ts) and YagoutPay (yagout-actions.ts)
 // booking paths. Deliberately not a 'use server' module: everything exported
 // from one of those is callable from the browser.
 
-// Normalize phone numbers to canonical 251XXXXXXXXX format (no leading '+')
+// Canonical 251XXXXXXXXX form (no '+', no leading 0); see src/lib/phone.ts.
 export function normalizePhoneNumber(input?: string | null) {
-  if (!input) return '';
-  let s = String(input).trim();
-  // remove spaces
-  s = s.replace(/\s+/g, '');
-  // if already starts with 251, keep it; otherwise prepend
-  if (!s.startsWith('251')) {
-    s = '251' + s;
-  }
-  // Return canonical storage format without a leading '+' (e.g. 251908279572)
-  return s;
+  return toCanonicalPhone(input);
 }
 
 export const PatientInfoSchema = z.object({
   fullName: z.string().min(2, { message: 'Full name must be at least 2 characters.' }),
   phone: z.string().min(9, { message: 'Please enter a valid phone number.' }),
   age: z.coerce.number().gt(0, { message: 'Please enter a valid age.' }),
-  gender: z.enum(['male', 'female'], { required_error: 'Please select a gender.' }),
+  gender: z.enum(['male', 'female'], { errorMap: () => ({ message: 'Please select a gender.' }) }),
 });
 
 export const AppointmentFormSchema = PatientInfoSchema.extend({

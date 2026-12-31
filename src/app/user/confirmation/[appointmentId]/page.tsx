@@ -1,8 +1,9 @@
 import Link from 'next/link';
-import { CheckCircle2, Calendar, Clock, User, Stethoscope, XCircle, Hourglass, AlertTriangle, Receipt, Hospital as HospitalIcon } from 'lucide-react';
+import { CheckCircle2, User, Phone, XCircle, Hourglass, AlertTriangle, Receipt, Hospital as HospitalIcon } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { DetailRow, IconBadge, PageShell, PortalCard, ctaClass, type Tone } from '@/components/patient-portal/ui';
+import { DetailRow, IconBadge, PageShell, PortalCard, brandFill, ctaClass, type Tone } from '@/components/patient-portal/ui';
+import { cn } from '@/lib/utils';
 import ConfirmationClient, { PendingPaymentCheck, RetryPaymentButton } from './ConfirmationClient';
 import { prisma } from '@/lib/prisma';
 import { format } from 'date-fns';
@@ -73,13 +74,13 @@ function viewStateFor(appointment: { status: string; paymentMethod: string | nul
 }
 
 const headings: Record<ViewState, { title: string; icon: typeof CheckCircle2; tone: Tone }> = {
-    confirmed: { title: 'Appointment Confirmed!', icon: CheckCircle2, tone: 'success' },
-    pending: { title: 'Payment Pending', icon: Hourglass, tone: 'warning' },
-    failed: { title: 'Payment Failed', icon: XCircle, tone: 'danger' },
-    expired: { title: 'Payment Window Expired', icon: Hourglass, tone: 'muted' },
-    conflict: { title: 'Payment Received — Slot Unavailable', icon: AlertTriangle, tone: 'warning' },
-    'needs-action': { title: 'Payment Needs Review', icon: AlertTriangle, tone: 'warning' },
-    cancelled: { title: 'Appointment Cancelled', icon: XCircle, tone: 'muted' },
+    confirmed: { title: "You're booked", icon: CheckCircle2, tone: 'success' },
+    pending: { title: 'Waiting for payment', icon: Hourglass, tone: 'warning' },
+    failed: { title: 'Payment didn’t go through', icon: XCircle, tone: 'danger' },
+    expired: { title: 'Time to pay ran out', icon: Hourglass, tone: 'muted' },
+    conflict: { title: 'Paid, but the slot was taken', icon: AlertTriangle, tone: 'warning' },
+    'needs-action': { title: 'Payment needs review', icon: AlertTriangle, tone: 'warning' },
+    cancelled: { title: 'Appointment canceled', icon: XCircle, tone: 'muted' },
 };
 
 export default async function ConfirmationPage({ params, searchParams }: { params: Promise<{ appointmentId: string }>, searchParams?: Promise<{ success?: string }> }) {
@@ -107,7 +108,7 @@ export default async function ConfirmationPage({ params, searchParams }: { param
   const hospitalName = appointment.hospital?.name ?? 'the hospital';
 
   const descriptions: Record<ViewState, string> = {
-    confirmed: `Your appointment with ${doctor.name} is booked.`,
+    confirmed: `See you on ${format(new Date(appointment.appointmentDate), 'EEEE, MMMM d')}. Please arrive a few minutes early.`,
     pending: isYagout
       ? 'We have not received your payment yet. Your slot is held until the payment window closes.'
       : 'We are waiting for your payment to be confirmed by the Super App.',
@@ -142,16 +143,24 @@ export default async function ConfirmationPage({ params, searchParams }: { param
             )}
           </PortalCard>
 
-          <PortalCard className="p-5 sm:p-6">
-            <h2 className="font-headline text-lg font-bold tracking-tight">Appointment details</h2>
+          <PortalCard className="p-4 sm:p-6">
+            <div className="flex items-center gap-3 border-b border-dashed pb-4">
+              <div className={cn('flex w-16 shrink-0 flex-col items-center justify-center rounded-2xl py-2.5', view === 'confirmed' ? brandFill : 'bg-muted text-muted-foreground')}>
+                <span className="text-[11px] font-semibold uppercase leading-none tracking-wide opacity-80">{format(new Date(appointment.appointmentDate), 'MMM')}</span>
+                <span className="mt-0.5 text-2xl font-bold leading-none">{format(new Date(appointment.appointmentDate), 'd')}</span>
+                <span className="mt-1 text-[11px] font-medium leading-none opacity-80">{format(new Date(appointment.appointmentDate), 'EEE')}</span>
+              </div>
+              <div className="min-w-0">
+                <p className="truncate font-semibold">{doctor.name}</p>
+                <p className="truncate text-sm text-secondary">{doctor.specialty}</p>
+                <p className="mt-0.5 text-sm font-medium tabular-nums">{appointment.appointmentSlot}</p>
+              </div>
+            </div>
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <DetailRow icon={Stethoscope} label={doctor.specialty}>{doctor.name}</DetailRow>
               {appointment.hospital?.name && (
                 <DetailRow icon={HospitalIcon} label="Hospital">{appointment.hospital.name}</DetailRow>
               )}
-              <DetailRow icon={Calendar} label="Date">{format(new Date(appointment.appointmentDate), 'EEEE, MMMM d, yyyy')}</DetailRow>
-              <DetailRow icon={Clock} label="Time">{appointment.appointmentSlot}</DetailRow>
-              <DetailRow icon={User} label={`Age ${appointment.patient.age ?? '-'} · ${appointment.patient.gender ?? '-'}`}>
+              <DetailRow icon={User} label="Patient">
                 {appointment.patient.name}
               </DetailRow>
               {isYagout && appointment.paymentRef && (
@@ -163,29 +172,26 @@ export default async function ConfirmationPage({ params, searchParams }: { param
 
             {appointment.symptoms && (
               <div className="mt-5 rounded-xl bg-muted/60 p-4">
-                <h3 className="mb-1 text-sm font-semibold text-foreground">Symptoms & concerns</h3>
+                <h3 className="mb-1 text-sm font-semibold text-foreground">Visit notes</h3>
                 <p className="whitespace-pre-wrap text-sm text-muted-foreground">{appointment.symptoms}</p>
               </div>
             )}
 
-            {view === 'confirmed' && (
-              <p className="mt-5 text-center text-sm text-muted-foreground">
-                You will receive an SMS confirmation shortly.
-              </p>
-            )}
             {(view === 'conflict' || view === 'needs-action') && appointment.hospital?.contactPhone && (
-              <p className="mt-5 text-center text-sm text-muted-foreground">
-                {hospitalName}: {appointment.hospital.contactPhone}
-              </p>
+              <Button asChild variant="brandOutline" className={cn(ctaClass, 'mt-5 w-full')}>
+                <a href={`tel:${appointment.hospital.contactPhone.replace(/\s+/g, '')}`}>
+                  <Phone className="mr-2 h-4 w-4" /> Call {hospitalName}
+                </a>
+              </Button>
             )}
           </PortalCard>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-2 gap-2">
             <Button asChild variant="brandOutline" className={ctaClass}>
               <Link href="/user/appointments">My bookings</Link>
             </Button>
             <Button asChild variant="brand" className={ctaClass}>
-              <Link href="/user">Back to Home</Link>
+              <Link href="/user">Done</Link>
             </Button>
           </div>
         </div>

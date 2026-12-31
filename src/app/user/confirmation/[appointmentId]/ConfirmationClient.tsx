@@ -21,8 +21,8 @@ export default function ConfirmationClient({ success, appointmentId, children }:
     useEffect(() => {
         if (success) {
             toast({
-                title: '🎉 Booking Confirmed!',
-                description: 'Your appointment has been successfully booked.',
+                title: "You're booked",
+                description: 'Your appointment is confirmed.',
             });
 
             // Clean up the URL

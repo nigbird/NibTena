@@ -3,6 +3,7 @@
 'use client';
 
 import { useActionState, useEffect, useState, useContext } from 'react';
+import { toCanonicalPhone, toLocalDigits } from '@/lib/phone';
 import { useFormStatus } from 'react-dom';
 import { useSearchParams, useParams, useRouter } from 'next/navigation';
 import { Loader2, User, Users, CreditCard, Calendar, Clock } from 'lucide-react';
@@ -12,28 +13,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { startBookingProcess, initiateBookingAndPayment, type State, getPhoneNumberFromCookie } from './actions';
 import { initiateYagoutBooking, getYagoutAvailability } from './yagout-actions';
 import { useToast } from '@/hooks/use-toast';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { cn } from '@/lib/utils';
 import { PatientContext } from '@/context/PatientContext';
 import { useCsrfToken } from '@/hooks/use-csrf-token';
-import { CenteredCard, PageShell, PhoneInput, PortalCard, SectionTitle, brandFill, ctaClass } from '@/components/patient-portal/ui';
+import { CenteredCard, PageShell, PortalCard, StickyActionBar, brandFill, ctaClass, fieldClass } from '@/components/patient-portal/ui';
+import { FieldError, PhoneField } from '@/components/patient-portal/auth';
 
-
-// Normalises the +251 phone field the same way the server does.
-function toCanonicalPhone(input: string) {
-  const s = String(input || '').replace(/\s+/g, '').replace(/^\+/, '');
-  return s.startsWith('251') ? s : `251${s}`;
-}
 
 type BookingPageState = State & { redirectTo?: string };
 
@@ -41,14 +29,14 @@ function SubmitButton({ isMiniApp, label }: { isMiniApp: boolean; label?: string
   const { pending } = useFormStatus();
 
   return (
-    <Button variant="brand" type="submit" className={cn(ctaClass, 'w-full text-base')} disabled={pending}>
+    <Button variant="brand" type="submit" className={cn(ctaClass, 'w-full px-6')} disabled={pending}>
       {pending ? (
         <>
           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          Processing...
+          Please wait
         </>
       ) : (
-        label ?? (isMiniApp ? 'Proceed to Payment' : 'Proceed to Verification')
+        label ?? (isMiniApp ? 'Continue to payment' : 'Continue')
       )}
     </Button>
   );
@@ -76,6 +64,11 @@ export default function BookingPage() {
     : new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
 
   const [bookingFor, setBookingFor] = useState<'myself' | 'someoneElse'>('myself');
+  const [gender, setGender] = useState<'male' | 'female' | ''>('');
+  useEffect(() => {
+    const own = patient?.gender === 'male' || patient?.gender === 'female' ? patient.gender : '';
+    setGender(bookingFor === 'myself' ? own : '');
+  }, [bookingFor, patient?.gender]);
   const [phoneNumber, setPhoneNumber] = useState<string>('');
   // Web only: the number the payer uses on YagoutPay. Follows the patient's
   // phone until the user edits it.
@@ -280,107 +273,145 @@ export default function BookingPage() {
     );
   }
 
-  return (
-    <PageShell size="medium">
-      <PortalCard className="flex flex-wrap items-center gap-x-6 gap-y-2 bg-secondary/5 p-4 text-sm">
-        <span className="flex items-center gap-2 font-semibold"><Calendar className="h-4 w-4 text-secondary" /> {displayDate}</span>
-        <span className="flex items-center gap-2 font-semibold"><Clock className="h-4 w-4 text-secondary" /> {slot}</span>
-      </PortalCard>
-      <PortalCard className="p-5 sm:p-6">
-          <SectionTitle title="Patient details" subtitle="Tell us who the appointment is for" />
-          <form action={dispatch} className="mt-5 space-y-6">
-            <input type="hidden" name="_csrf" value={csrfToken} />
-            
-            <div className="space-y-3">
-                <Label>Who are you booking for?</Label>
-                <RadioGroup name="bookingFor" value={bookingFor} onValueChange={(value: 'myself' | 'someoneElse') => setBookingFor(value)} className="grid grid-cols-2 gap-4">
-                    <Label htmlFor="myself" className={cn("flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border p-4 text-sm font-medium transition-colors", bookingFor === 'myself' ? cn("border-transparent shadow-sm", brandFill) : "bg-card hover:border-secondary/40 hover:bg-secondary/5")}>
-                        <RadioGroupItem value="myself" id="myself" className="sr-only" />
-                        <User className="h-5 w-5" />
-                        Myself
-                    </Label>
-                    <Label htmlFor="someoneElse" className={cn("flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border p-4 text-sm font-medium transition-colors", bookingFor === 'someoneElse' ? cn("border-transparent shadow-sm", brandFill) : "bg-card hover:border-secondary/40 hover:bg-secondary/5")}>
-                         <RadioGroupItem value="someoneElse" id="someoneElse" className="sr-only" />
-                        <Users className="h-5 w-5" />
-                        Someone Else
-                    </Label>
-                </RadioGroup>
-            </div>
-            
-            <div className="space-y-6 rounded-xl bg-muted/50 p-4">
-                     <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-                        <div className="space-y-2">
-                            <Label htmlFor="fullName">Full Name</Label>
-                            <Input key={`name-${bookingFor}`} id="fullName" name="fullName" placeholder="John Doe" defaultValue={isBookingForSelf && patient ? patient.name : ''} required />
-                            {state.errors?.fullName && <p className="text-sm font-medium text-destructive">{state.errors.fullName[0]}</p>}
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="phone">Phone Number</Label>
-                          <PhoneInput
-                            id="phone"
-                            name="phone"
-                            placeholder="912345678"
-                            value={phoneNumber}
-                            onChange={(e) => setPhoneNumber(e.target.value)}
-                            required
-                            readOnly={isMiniApp}
-                          />
-                          {state.errors?.phone && <p className="text-sm font-medium text-destructive">{state.errors.phone[0]}</p>}
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-                        <div className="space-y-2">
-                            <Label htmlFor="age">Age</Label>
-                            <Input key={`age-${bookingFor}`} id="age" name="age" type="number" placeholder="30" defaultValue={isBookingForSelf && patient && patient.age ? patient.age.toString() : ''} required />
-                            {state.errors?.age && <p className="text-sm font-medium text-destructive">{state.errors.age[0]}</p>}
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="gender">Gender</Label>
-                            <Select key={`gender-${bookingFor}`} name="gender" defaultValue={isBookingForSelf && patient ? patient.gender || undefined : undefined} required>
-                                <SelectTrigger id="gender">
-                                    <SelectValue placeholder="Select gender" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="male">Male</SelectItem>
-                                    <SelectItem value="female">Female</SelectItem>
-                                </SelectContent>
-                            </Select>
-                            {state.errors?.gender && <p className="text-sm font-medium text-destructive">{state.errors.gender[0]}</p>}
-                        </div>
-                    </div>
-            </div>
+  const errors = state.errors as Record<string, string[] | undefined> | undefined;
+  const slotStart = slot.split(' - ')[0]?.replace(/^0/, '') || slot;
 
-            <div className="space-y-2">
-              <Label htmlFor="symptoms">Symptoms & Concerns (Optional)</Label>
-              <Textarea
-                id="symptoms"
-                name="symptoms"
-                placeholder="Briefly describe the patient's symptoms."
-                className="min-h-[120px]"
-              />
-               {state.errors?.symptoms && <p className="text-sm font-medium text-destructive">{state.errors.symptoms[0]}</p>}
-            </div>
-            {!isMiniApp && (
-              <div className="space-y-2">
-                <Label htmlFor="paymentPhone">Phone Number for Payment</Label>
-                <PhoneInput
-                  id="paymentPhone"
-                  name="paymentPhone"
-                  placeholder="912345678"
-                  value={paymentPhone}
-                  onChange={(e) => { setPaymentPhoneEdited(true); setPaymentPhone(e.target.value); }}
-                  required
-                />
-                <p className="text-xs text-muted-foreground">The number you will pay with on YagoutPay. It can differ from the patient&apos;s number.</p>
-                {(state.errors as Record<string, string[] | undefined> | undefined)?.paymentPhone && (
-                  <p className="text-sm font-medium text-destructive">{(state.errors as Record<string, string[]>).paymentPhone[0]}</p>
-                )}
-              </div>
-            )}
-            <SubmitButton isMiniApp={isMiniApp} label={isVerifiedForPhone ? 'Proceed to Payment' : undefined} />
-          </form>
+  return (
+    <PageShell size="medium" className="space-y-4">
+      <PortalCard className="flex items-center gap-3 p-3 sm:p-4">
+        <div className={cn('flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-2xl', brandFill)}>
+          <span className="text-[10px] font-semibold uppercase leading-none tracking-wide opacity-80">{dateParam ? format(new Date(dateParam), 'MMM') : ''}</span>
+          <span className="text-xl font-bold leading-tight">{dateParam ? format(new Date(dateParam), 'd') : ''}</span>
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 truncate text-sm font-semibold"><Calendar className="h-4 w-4 shrink-0 text-secondary" /> {displayDate}</p>
+          <p className="mt-0.5 flex items-center gap-1.5 text-sm text-muted-foreground"><Clock className="h-4 w-4 shrink-0 text-secondary" /> {slot}</p>
+        </div>
+        <Button type="button" variant="ghost" size="sm" className="shrink-0 rounded-xl text-secondary" onClick={() => router.back()}>Change</Button>
       </PortalCard>
+
+      <form action={dispatch} className="space-y-4">
+        <input type="hidden" name="_csrf" value={csrfToken} />
+        <input type="hidden" name="bookingFor" value={bookingFor} />
+        <input type="hidden" name="gender" value={gender} />
+        <input type="hidden" name="phone" value={toLocalDigits(phoneNumber)} />
+        {!isMiniApp && <input type="hidden" name="paymentPhone" value={toLocalDigits(paymentPhone)} />}
+
+        <PortalCard className="space-y-5 p-4 sm:p-6">
+          <div className="space-y-2.5">
+            <p className="text-sm font-semibold">Who is this visit for?</p>
+            <div role="radiogroup" aria-label="Who is this visit for?" className="grid grid-cols-2 gap-1 rounded-2xl bg-muted p-1">
+              {([['myself', 'Me', User], ['someoneElse', 'Someone else', Users]] as const).map(([value, label, Icon]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={bookingFor === value}
+                  onClick={() => setBookingFor(value)}
+                  className={cn(
+                    'flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all',
+                    bookingFor === value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  <Icon className="h-4 w-4" /> {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="fullName">Full name</Label>
+            <Input key={`name-${bookingFor}`} id="fullName" name="fullName" autoComplete={isBookingForSelf ? 'name' : 'off'} placeholder="e.g. Abebe Kebede" defaultValue={isBookingForSelf && patient ? patient.name : ''} required className={fieldClass} />
+            <FieldError>{errors?.fullName?.[0]}</FieldError>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="phone-display">Phone number</Label>
+            <PhoneField
+              id="phone-display"
+              value={toLocalDigits(phoneNumber)}
+              onValueChange={setPhoneNumber}
+              placeholder="9X XXX XXXX"
+              readOnly={isMiniApp}
+              required
+              className="h-12 rounded-xl"
+              error={errors?.phone?.[0]}
+            />
+          </div>
+
+          <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="age">Age</Label>
+              <Input key={`age-${bookingFor}`} id="age" name="age" type="number" inputMode="numeric" min={0} max={120} placeholder="30" defaultValue={isBookingForSelf && patient && patient.age ? patient.age.toString() : ''} required className={fieldClass} />
+              <FieldError>{errors?.age?.[0]}</FieldError>
+            </div>
+            <div className="space-y-2">
+              <Label id="gender-label">Gender</Label>
+              <div role="radiogroup" aria-labelledby="gender-label" className="grid h-12 grid-cols-2 gap-1 rounded-xl bg-muted p-1">
+                {(['male', 'female'] as const).map(value => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={gender === value}
+                    onClick={() => setGender(value)}
+                    className={cn(
+                      'rounded-lg text-sm font-semibold capitalize transition-all',
+                      gender === value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {value}
+                  </button>
+                ))}
+              </div>
+              <FieldError>{errors?.gender?.[0]}</FieldError>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="symptoms">
+              What&apos;s the visit about? <span className="font-normal text-muted-foreground">(optional)</span>
+            </Label>
+            <Textarea
+              id="symptoms"
+              name="symptoms"
+              placeholder="A few words help the doctor prepare."
+              className="min-h-[96px] rounded-xl bg-background/60 px-4 py-3 text-base md:text-base"
+            />
+            <FieldError>{errors?.symptoms?.[0]}</FieldError>
+          </div>
+        </PortalCard>
+
+        {!isMiniApp && (
+          <PortalCard className="space-y-2 p-4 sm:p-6">
+            <Label htmlFor="paymentPhone-display" className="flex items-center gap-2">
+              <CreditCard className="h-4 w-4 text-secondary" /> Pay with this number
+            </Label>
+            <PhoneField
+              id="paymentPhone-display"
+              value={toLocalDigits(paymentPhone)}
+              onValueChange={v => { setPaymentPhoneEdited(true); setPaymentPhone(v); }}
+              placeholder="9X XXX XXXX"
+              required
+              className="h-12 rounded-xl"
+              error={errors?.paymentPhone?.[0]}
+            />
+            <p className="text-xs text-muted-foreground">Used on YagoutPay. It can be different from the patient&apos;s number.</p>
+          </PortalCard>
+        )}
+
+        <StickyActionBar>
+          <div className="flex items-center gap-4">
+            <div className="min-w-0 flex-1 lg:hidden">
+              <p className="truncate text-sm font-semibold">{dateParam ? format(new Date(dateParam), 'EEE, MMM d') : displayDate} · {slotStart}</p>
+              <p className="text-xs text-muted-foreground">{isMiniApp || isVerifiedForPhone ? 'Next: payment' : 'Next: verify your phone'}</p>
+            </div>
+            <div className="shrink-0 lg:w-full">
+              <SubmitButton isMiniApp={isMiniApp} label={isVerifiedForPhone ? 'Continue to payment' : undefined} />
+            </div>
+          </div>
+        </StickyActionBar>
+      </form>
     </PageShell>
   );
 }
-

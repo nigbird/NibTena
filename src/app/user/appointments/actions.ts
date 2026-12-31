@@ -9,16 +9,8 @@ import type { Patient } from '@/lib/definitions';
 import { allowOtpVerifyAttempt, requestOtp, verifyAndConsumeOtp } from '@/lib/otp';
 import { createPatientSessionToken, verifyPatientSessionCookie } from '@/lib/session';
 import { getVerifiedUser } from '@/lib/permissions';
-
-// Normalize incoming phone to canonical 251XXXXXXXXX format (no leading '+')
-function normalizePhoneNumber(input?: string | null) {
-  if (!input) return '';
-  let s = String(input).trim();
-  s = s.replace(/\s+/g, '');
-  if (!s.startsWith('251')) s = '251' + s;
-  // Return canonical storage format without a leading '+' (e.g. 251908279572)
-  return s;
-}
+import { isValidEthiopianMobile, legacyPhoneForm, toCanonicalPhone as normalizePhoneNumber } from '@/lib/phone';
+import { adoptLegacyPatientPhone } from '@/lib/patient-phone';
 
 export async function getMyAppointments(patientId: number) {
   if (!patientId) return [];
@@ -110,8 +102,9 @@ async function getMyAppointmentsByPhone(phone: string) {
     const patient = await prisma.patient.findFirst({
       where: {
         OR: [
-          { phone: phone },        // e.g. "0912345678"
-          { phone: normalized },   // e.g. "+251912345678"
+          { phone: phone },        // as the Super App sent it
+          { phone: normalized },   // canonical, e.g. "251912345678"
+          ...(legacyPhoneForm(normalized) ? [{ phone: legacyPhoneForm(normalized)! }] : []), // stored before normalization was fixed
         ],
       },
     });
@@ -218,6 +211,9 @@ export async function generateAndSendOtp(phone: string): Promise<{ success: bool
     return { success: false, message: 'Invalid phone number.' };
   }
   const fullPhone = normalizePhoneNumber(phone);
+  if (!isValidEthiopianMobile(fullPhone)) {
+    return { success: false, message: 'Please enter a valid Ethiopian mobile number.' };
+  }
   try {
     return await requestOtp(fullPhone);
   } catch (error) {
@@ -240,6 +236,7 @@ export async function verifyOtpAndGetPatient(phone: string, code: string): Promi
       return { success: false, message: result.message };
     }
 
+    await adoptLegacyPatientPhone(fullPhone);
     let patient = await prisma.patient.findUnique({ where: { phone: fullPhone } });
     if (!patient) {
       patient = await prisma.patient.create({ data: { phone: fullPhone, name: `Patient ${phone.substring(5)}` } });

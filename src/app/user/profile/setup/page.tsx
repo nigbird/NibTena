@@ -1,15 +1,16 @@
 
 'use client';
 
-import { useActionState, useContext, useEffect } from 'react';
+import { useActionState, useContext, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useToast } from '@/hooks/use-toast';
-import { UserPen, Loader2 } from 'lucide-react';
-import { CenteredCard, ctaClass } from '@/components/patient-portal/ui';
+import { Loader2 } from 'lucide-react';
+import { PageShell, PortalCard, StickyActionBar, ctaClass, fieldClass } from '@/components/patient-portal/ui';
+import { FieldError } from '@/components/patient-portal/auth';
+import { formatPhone } from '@/lib/phone';
 import { cn } from '@/lib/utils';
 import { PatientContext } from '@/context/PatientContext';
 import { updatePatientProfile, type ProfileSetupState } from './actions';
@@ -24,10 +25,10 @@ function SubmitButton() {
     <Button type="submit" className={cn(ctaClass, 'w-full')} variant="brand" disabled={pending}>
       {pending ? (
         <>
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving
         </>
       ) : (
-        'Save Changes'
+        'Save changes'
       )}
     </Button>
   );
@@ -38,6 +39,7 @@ export default function ProfileSetupPage() {
   const { toast } = useToast();
   const { patient, setPatient } = useContext(PatientContext);
   const csrfToken = useCsrfToken();
+  const [gender, setGender] = useState<string>(patient?.gender ?? '');
 
   const initialState: ProfileSetupState = {
     message: null,
@@ -72,14 +74,14 @@ export default function ProfileSetupPage() {
   useEffect(() => {
     if (state.success) {
       toast({
-        title: '✅ Profile Saved!',
+        title: 'Profile saved',
         description: state.message ?? 'Your changes have been saved successfully.',
       });
       router.push('/user/profile');
     } else if (state.message && !state.success) {
       toast({
         variant: 'destructive',
-        title: 'Save Failed',
+        title: "Couldn't save",
         description: state.message,
       });
     }
@@ -94,78 +96,60 @@ export default function ProfileSetupPage() {
   }
 
   return (
-    <CenteredCard icon={UserPen} title="Edit your profile" description="Keep your information up to date.">
-      <form action={dispatch} className="space-y-6">
+    <PageShell size="narrow" className="space-y-4">
+      <form action={dispatch} className="space-y-4">
         <input type="hidden" name="_csrf" value={csrfToken} />
-        <div className="space-y-2">
-          <Label htmlFor="name">Full Name</Label>
-          <Input id="name" name="name" defaultValue={patient.name ?? ''} required />
-          {state.errors?.name && (
-            <p className="text-sm font-medium text-destructive">
-              {state.errors.name[0]}
-            </p>
-          )}
-        </div>
+        <input type="hidden" name="phone" value={patient.phone} />
+        {gender && <input type="hidden" name="gender" value={gender} />}
+        <PortalCard className="space-y-5 p-4 sm:p-6">
+          <div className="space-y-2">
+            <Label htmlFor="name">Full name</Label>
+            <Input id="name" name="name" autoComplete="name" defaultValue={patient.name ?? ''} required className={fieldClass} />
+            <FieldError>{state.errors?.name?.[0]}</FieldError>
+          </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="phone">Phone Number</Label>
-          <Input
-            id="phone"
-            name="phone"
-            type="tel"
-            defaultValue={patient.phone}
-            required
-            readOnly
-            className="bg-muted"
-          />
-          {state.errors?.phone && (
-            <p className="text-sm font-medium text-destructive">
-              {state.errors.phone[0]}
+          <div className="space-y-2">
+            <Label>Phone number</Label>
+            <p className="flex h-12 items-center rounded-xl bg-muted px-4 text-base text-muted-foreground">
+              {formatPhone(String(patient.phone)) || patient.phone}
             </p>
-          )}
-        </div>
+            <FieldError>{state.errors?.phone?.[0]}</FieldError>
+          </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="age">Age</Label>
-          <Input
-            id="age"
-            name="age"
-            type="number"
-            placeholder="Enter your age"
-            defaultValue={patient.age?.toString() ?? ''}
-          />
-          {state.errors?.age && (
-            <p className="text-sm font-medium text-destructive">
-              {state.errors.age[0]}
-            </p>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <Label>Gender</Label>
-          <RadioGroup
-            name="gender"
-            defaultValue={patient.gender ?? undefined}
-            className="flex gap-4"
-          >
-            <div className="flex items-center space-x-2">
-              <RadioGroupItem value="male" id="male" />
-              <Label htmlFor="male">Male</Label>
+          <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="age">Age</Label>
+              <Input id="age" name="age" type="number" inputMode="numeric" min={0} max={120} placeholder="30" defaultValue={patient.age?.toString() ?? ''} className={fieldClass} />
+              <FieldError>{state.errors?.age?.[0]}</FieldError>
             </div>
-            <div className="flex items-center space-x-2">
-              <RadioGroupItem value="female" id="female" />
-              <Label htmlFor="female">Female</Label>
+            <div className="space-y-2">
+              <Label id="gender-label">Gender</Label>
+              <div role="radiogroup" aria-labelledby="gender-label" className="grid h-12 grid-cols-2 gap-1 rounded-xl bg-muted p-1">
+                {(['male', 'female'] as const).map(value => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={gender === value}
+                    onClick={() => setGender(value)}
+                    className={cn(
+                      'rounded-lg text-sm font-semibold capitalize transition-all',
+                      gender === value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {value}
+                  </button>
+                ))}
+              </div>
+              <FieldError>{state.errors?.gender?.[0]}</FieldError>
             </div>
-          </RadioGroup>
-          {state.errors?.gender && (
-            <p className="text-sm font-medium text-destructive">
-              {state.errors.gender[0]}
-            </p>
-          )}
-        </div>
+          </div>
+        </PortalCard>
 
-        <SubmitButton />
+        <StickyActionBar>
+          <SubmitButton />
+        </StickyActionBar>
       </form>
-    </CenteredCard>
+    </PageShell>
   );
 }

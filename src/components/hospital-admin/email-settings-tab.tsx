@@ -125,7 +125,7 @@ export default function EmailSettingsTab({ hospital, initialCustomSettings, glob
                             ))}
                         </SelectContent>
                     </Select>
-                    <p className="text-xs text-muted-foreground">These accounts are managed by the Super Admin.</p>
+                    <p className="text-xs text-muted-foreground">These accounts are managed by the platform admin.</p>
                 </div>
             )}
             

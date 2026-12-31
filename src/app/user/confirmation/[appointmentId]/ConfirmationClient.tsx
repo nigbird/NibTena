@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useCsrfToken } from '@/hooks/use-csrf-token';
-import { retryYagoutPayment } from '@/app/user/book/[doctorId]/yagout-actions';
+import { checkYagoutPayment, retryYagoutPayment } from '@/app/user/book/[doctorId]/yagout-actions';
 
 type ConfirmationClientProps = {
     success: boolean;
@@ -59,4 +59,40 @@ export function RetryPaymentButton({ appointmentId }: { appointmentId: string })
             {isPending ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Starting payment...</> : <><RefreshCw className="mr-2 h-4 w-4" /> Try payment again</>}
         </Button>
     );
+}
+
+const POLL_INTERVAL_MS = 5000;
+const POLL_ATTEMPTS = 24;
+
+// While a YagoutPay payment is pending, asks for its result every few seconds
+// and refreshes the page once there is one.
+export function PendingPaymentCheck({ appointmentId }: { appointmentId: string }) {
+    const router = useRouter();
+    const csrfToken = useCsrfToken();
+
+    useEffect(() => {
+        if (!csrfToken) return;
+        let attempts = 0;
+        let timer: ReturnType<typeof setTimeout>;
+        let stopped = false;
+
+        const check = async () => {
+            attempts++;
+            const result = await checkYagoutPayment(appointmentId, csrfToken).catch(() => null);
+            if (stopped) return;
+            if (result?.status && result.status !== 'pending-payment') {
+                router.refresh();
+            } else if (attempts < POLL_ATTEMPTS) {
+                timer = setTimeout(check, POLL_INTERVAL_MS);
+            }
+        };
+
+        timer = setTimeout(check, POLL_INTERVAL_MS);
+        return () => {
+            stopped = true;
+            clearTimeout(timer);
+        };
+    }, [appointmentId, csrfToken, router]);
+
+    return null;
 }

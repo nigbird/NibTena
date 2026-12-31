@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Loader2, CheckCircle2, XCircle, Edit, Trash2, Eye } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, Edit, Trash2, Eye, CreditCard } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import {
   AlertDialog,
@@ -122,12 +122,15 @@ export default function HospitalApprovalsClient({
       longitude: 'Longitude',
       mapDisplayAddress: 'Map Display Address',
       status: 'Status',
+      yagoutPublishableKey: 'YagoutPay Publishable Key',
+      yagoutSecretKey: 'YagoutPay Secret Key',
+      yagoutWebhookSecret: 'YagoutPay Webhook Secret',
     };
     return fieldMap[field] || field;
   };
 
   const renderChangeComparison = () => {
-    if (!selectedRequest || selectedRequest.actionType !== 'edit' || !selectedRequest.proposedChanges) {
+    if (!selectedRequest || selectedRequest.actionType === 'delete' || !selectedRequest.proposedChanges) {
       return null;
     }
 
@@ -152,7 +155,7 @@ export default function HospitalApprovalsClient({
     if (changedFields.length === 0) {
       return (
         <div className="text-center py-8 text-muted-foreground">
-          No changes detected in this edit request.
+          No changes detected in this request.
         </div>
       );
     }
@@ -268,7 +271,7 @@ export default function HospitalApprovalsClient({
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold tracking-tight font-headline">Hospital Approvals</h1>
-        <p className="text-lg text-muted-foreground">Checkers review and approve hospital creations, edits, and deletions from makers.</p>
+        <p className="text-lg text-muted-foreground">Checkers review and approve hospital creations, edits, deletions and YagoutPay setups from makers.</p>
       </div>
 
       <Card>
@@ -337,12 +340,12 @@ export default function HospitalApprovalsClient({
 
       <Card>
         <CardHeader>
-          <CardTitle>Pending Edit & Delete Requests</CardTitle>
-          <CardDescription>Hospital edit and delete requests awaiting checker approval.</CardDescription>
+          <CardTitle>Pending Change Requests</CardTitle>
+          <CardDescription>Hospital edits, deletions and YagoutPay setups awaiting checker approval.</CardDescription>
         </CardHeader>
         <CardContent>
           {requests.length === 0 ? (
-            <div className="flex items-center justify-center py-12 text-muted-foreground">No pending edit or delete requests.</div>
+            <div className="flex items-center justify-center py-12 text-muted-foreground">No pending change requests.</div>
           ) : (
             <Table>
               <TableHeader>
@@ -362,6 +365,8 @@ export default function HospitalApprovalsClient({
                       <div className="flex items-center gap-2">
                         {r.actionType === 'edit' ? (
                           <><Edit className="h-4 w-4 text-blue-500" /><span className="font-medium">Edit</span></>
+                        ) : r.actionType === 'yagout' ? (
+                          <><CreditCard className="h-4 w-4 text-emerald-600" /><span className="font-medium">YagoutPay</span></>
                         ) : (
                           <><Trash2 className="h-4 w-4 text-red-500" /><span className="font-medium">Delete</span></>
                         )}
@@ -374,7 +379,7 @@ export default function HospitalApprovalsClient({
                       <Badge variant="outline">Pending</Badge>
                     </TableCell>
                     <TableCell className="flex justify-end gap-2">
-                      {r.actionType === 'edit' && (
+                      {r.actionType !== 'delete' && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -457,7 +462,7 @@ export default function HospitalApprovalsClient({
       <Dialog open={viewChangesDialogOpen} onOpenChange={setViewChangesDialogOpen}>
         <DialogContent className="max-w-4xl max-h-[90vh]">
           <DialogHeader>
-            <DialogTitle>Review Hospital Edit Changes</DialogTitle>
+            <DialogTitle>Review Changes</DialogTitle>
             <DialogDescription>
               Review the proposed changes for {selectedRequest?.hospital?.name || 'this hospital'}
             </DialogDescription>

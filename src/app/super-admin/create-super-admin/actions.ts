@@ -58,7 +58,7 @@ export async function createSuperAdmin(formData: FormData) {
   const { name, email, password, role } = parsed.data;
 
   if (!password) {
-    return { success: false, message: 'Password is required for new admins.' };
+    return { success: false, message: 'Password is required for new users.' };
   }
 
   const pwCheck = await validatePasswordAsync(password);
@@ -83,12 +83,12 @@ export async function createSuperAdmin(formData: FormData) {
     });
 
     revalidatePath('/super-admin/create-super-admin');
-    return { success: true, message: 'Super admin created.' };
+    return { success: true, message: 'User created.' };
   } catch (error: any) {
     if (error?.code === 'P2002') {
-      return { success: false, message: 'A super admin with this email already exists.' };
+      return { success: false, message: 'A user with this email already exists.' };
     }
-    return { success: false, message: 'Failed to create super admin.' };
+    return { success: false, message: 'Failed to create user.' };
   }
 }
 
@@ -152,12 +152,12 @@ export async function updateSuperAdmin(id: number, formData: FormData) {
     });
 
     revalidatePath('/super-admin/create-super-admin');
-    return { success: true, message: 'Super admin updated.' };
+    return { success: true, message: 'User updated.' };
   } catch (error: any) {
     if (error?.code === 'P2002') {
-      return { success: false, message: 'A super admin with this email already exists.' };
+      return { success: false, message: 'A user with this email already exists.' };
     }
-    return { success: false, message: 'Failed to update super admin.' };
+    return { success: false, message: 'Failed to update user.' };
   }
 }
 
@@ -184,8 +184,8 @@ export async function deleteSuperAdmin(id: number) {
     });
 
     revalidatePath('/super-admin/create-super-admin');
-    return { success: true, message: 'Super admin deleted.' };
+    return { success: true, message: 'User deleted.' };
   } catch (error) {
-    return { success: false, message: 'Failed to delete super admin.' };
+    return { success: false, message: 'Failed to delete user.' };
   }
 }

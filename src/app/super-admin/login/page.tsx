@@ -85,7 +85,7 @@ export default function SuperAdminLoginPage() {
                     <div className="inline-block mx-auto rounded-full bg-primary/20 p-3">
                         <Shield className="h-6 w-6 text-primary-foreground" />
                     </div>
-                    <CardTitle className="text-2xl font-headline pt-2 text-[#2E2E2E]">Super Admin Portal</CardTitle>
+                    <CardTitle className="text-2xl font-headline pt-2 text-[#2E2E2E]">Admin Portal</CardTitle>
                     <CardDescription>
                         Global platform management access.
                     </CardDescription>

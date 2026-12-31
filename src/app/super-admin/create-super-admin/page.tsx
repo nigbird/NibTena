@@ -101,9 +101,9 @@ function SuperAdminForm({
     <Sheet open={isOpen} onOpenChange={setIsOpen}>
       <SheetContent>
         <SheetHeader>
-          <SheetTitle>{isEditing ? 'Edit Super Admin' : 'Create Super Admin'}</SheetTitle>
+          <SheetTitle>{isEditing ? 'Edit User' : 'Create User'}</SheetTitle>
           <SheetDescription>
-            {isEditing ? 'Update the details for this administrator.' : 'New users are stored in the SuperAdmin table.'}
+            {isEditing ? 'Update this user\'s details.' : 'Add a user who can sign in to the admin portal.'}
           </SheetDescription>
         </SheetHeader>
         <form onSubmit={handleSubmit} className="space-y-4 py-4" id="super-admin-form">
@@ -156,7 +156,7 @@ function SuperAdminForm({
           </SheetClose>
           <Button type="submit" form="super-admin-form" disabled={isPending}>
             {isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-            {isEditing ? 'Save Changes' : 'Create Admin'}
+            {isEditing ? 'Save Changes' : 'Create User'}
           </Button>
         </SheetFooter>
       </SheetContent>
@@ -207,7 +207,7 @@ export default function SuperAdminManagementPage() {
     if (!adminToDelete) return;
     const result = await deleteSuperAdmin(adminToDelete.id);
     if (result.success) {
-      toast({ title: 'Success', description: 'Super admin deleted.' });
+      toast({ title: 'Success', description: 'User deleted.' });
       fetchAdmins();
     } else {
       toast({ variant: 'destructive', title: 'Error', description: result.message });
@@ -224,7 +224,7 @@ export default function SuperAdminManagementPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Are you sure?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete the super admin account for {adminToDelete?.name}.
+              This will permanently delete the user account for {adminToDelete?.name}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -239,12 +239,12 @@ export default function SuperAdminManagementPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
-            <CardTitle>Super Admins</CardTitle>
-            <CardDescription>Maker/checker roles here are separate from hospital roles.</CardDescription>
+            <CardTitle>Users</CardTitle>
+            <CardDescription>People who can sign in to the admin portal. Their maker/checker roles are separate from hospital roles.</CardDescription>
           </div>
           <Button onClick={handleCreate} variant="accent">
             <Plus className="h-4 w-4 mr-2" />
-            Create Super Admin
+            Create User
           </Button>
         </CardHeader>
         <CardContent>
@@ -261,7 +261,7 @@ export default function SuperAdminManagementPage() {
             <TableBody>
               {admins.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground">No super admins yet.</TableCell>
+                  <TableCell colSpan={5} className="text-center text-muted-foreground">No users yet.</TableCell>
                 </TableRow>
               ) : (
                 admins.map((admin) => (

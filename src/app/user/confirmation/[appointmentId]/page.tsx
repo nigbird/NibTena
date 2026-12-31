@@ -3,7 +3,7 @@ import { CheckCircle2, Calendar, Clock, User, Stethoscope, XCircle, Hourglass, A
 import { notFound } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { DetailRow, IconBadge, PageShell, PortalCard, ctaClass, type Tone } from '@/components/patient-portal/ui';
-import ConfirmationClient, { RetryPaymentButton } from './ConfirmationClient';
+import ConfirmationClient, { PendingPaymentCheck, RetryPaymentButton } from './ConfirmationClient';
 import { prisma } from '@/lib/prisma';
 import { format } from 'date-fns';
 import { getPatientFromCookie, hasValidMiniAppSession } from '@/lib/session';
@@ -134,6 +134,7 @@ export default async function ConfirmationPage({ params, searchParams }: { param
             )}
             {isYagout && view === 'pending' && (
               <div className="mt-6 flex justify-center">
+                <PendingPaymentCheck appointmentId={appointmentId} />
                 <Button asChild variant="brand" className={ctaClass}>
                   <Link href={`/user/pay/${appointmentId}`}>Continue to payment</Link>
                 </Button>

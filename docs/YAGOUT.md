@@ -5,17 +5,26 @@ NibTena takes payments through two paths:
 | Visitor | Identity | Pays with | Money goes to |
 |---|---|---|---|
 | Inside the NIB Super App (mini app) | `miniapp_session` cookie | Super App (`NIB_PAYMENT_URL`) | `hospital.accountNumber` |
-| Public web | Phone OTP, `nib-tena-patient-session` cookie | YagoutPay hosted checkout | That hospital's own Yagout merchant (`me_id`) |
+| Public web | Phone OTP, `nib-tena-patient-session` cookie | YagoutPay hosted checkout | That hospital's own YagoutPay account |
 
 The mini-app path is unchanged. This document covers the YagoutPay path.
 
 ## Multi-tenancy
 
-Every hospital is its own Yagout merchant, with its own `me_id` and AES-256 encryption key issued directly by YagoutPay.
-A payment for an appointment is always raised against the merchant of the hospital it is booked at.
+Every hospital is its own YagoutPay merchant, with its own publishable key, secret key and webhook secret.
+A payment for an appointment is always raised against the account of the hospital it is booked at.
 
 There is **no platform-wide fallback account**. If a hospital has not configured YagoutPay, web patients see
 "Online payment not yet available for this hospital" and cannot book there. Super App bookings at that hospital still work.
+
+## API
+
+NibTena uses YagoutPay's checkout API (<https://portal.yagoutpay.com/docs>). It replaced the encrypted form-post API,
+whose hosts no longer resolve. The client is `src/lib/yagout-api.ts`, shared in design with payget.
+
+- Live keys (`yp_pk_live_`, `yp_sk_live_`) use `https://portal.yagoutpay.com/api/v1`; test keys use
+  `https://portal.yagoutpay.com/api/sandbox/v1`. The keys select the environment, so there is no URL to configure.
+- The key pair is exchanged for an access token, which is cached until it nears expiry.
 
 ## Flow
 
@@ -24,77 +33,87 @@ There is **no platform-wide fallback account**. If a hospital has not configured
    verify on `/user/verify/otp`. That sets `nib-tena-patient-session` (15 minutes).
 3. **Proceed to Payment** calls `initiateYagoutBooking` (`src/app/user/book/[doctorId]/yagout-actions.ts`), which:
    - takes the patient only from the verified cookie and the fee only from `doctor.consultationFee`;
-   - resolves the hospital's own Yagout config (or refuses);
-   - creates the appointment as `pending-payment`, `paymentMethod = "YAGOUT"`, a fresh alphanumeric `orderNo`, and
+   - resolves the hospital's own YagoutPay keys (or refuses);
+   - creates the appointment as `pending-payment`, `paymentMethod = "YAGOUT"`, a fresh `orderNo`, and
      `paymentExpiresAt = now + YAGOUT_PAYMENT_HOLD_MINUTES` (the slot hold);
-   - builds, encrypts and hashes the Yagout request and stores `{ meId, postUrl, merchantRequest, hash, amount, currency }`
-     in `appointment.paymentRequest`.
-4. The browser goes to `/user/pay/[appointmentId]`, which renders the stored fields verbatim in a form that auto-submits
-   (browser POST) to the hospital's Yagout post URL.
-5. Yagout posts the patient back to `/api/payments/yagout/return/success` or `/failure`. The handler finds the key
-   (plain `me_id`, else trial decrypt across configured hospitals), decrypts, checks the payload `me_id`, then settles in
-   `src/lib/yagout-settlement.ts`:
-   - the hospital whose key decrypted the post must be the appointment's hospital, and the payload `me_id` must be that
-     hospital's `yagoutMeId` (otherwise rejected and logged as a cross-tenant replay);
-   - the outcome comes from the decrypted `status` and `res_code`, never from the URL path;
-   - success needs the amount to match what was raised; then `pending-payment → confirmed` with `paymentRef` (`pg_ref`),
-     `paidAmount`, `paidAt`;
-   - a success after the hold lapsed is confirmed if the slot is still free, otherwise `paid-slot-conflict`;
-   - failure → `payment-failed`; a failure after success is ignored; repeated posts change nothing.
+   - opens a checkout session with `requestId = orderNo` and stores `{ sessionId, checkoutUrl, ... }` in
+     `appointment.paymentRequest`.
+4. The browser goes to `/user/pay/[appointmentId]`, which redirects to the session's `checkoutUrl`. A session can be
+   paid for about 10 minutes.
+5. `syncYagoutPayment` (`src/lib/yagout-settlement.ts`) asks YagoutPay's status API for the outcome. It is prompted by:
+   - the patient's return to `/api/payments/yagout/return/{success|fail|cancel}/{orderNo}`;
+   - the hospital's signed webhook at `/api/payments/yagout/webhook/{hospitalId}`;
+   - the confirmation page, which polls for two minutes while a payment is pending;
+   - the cron, for every unsettled payment of the last 12 hours.
+
+   None of these is trusted for the outcome itself. Then:
+   - `completed` with the right amount and currency: `pending-payment → confirmed`, with `paymentRef` (the YagoutPay
+     session ID), `paidAmount` and `paidAt`;
+   - `completed` after the hold lapsed, or after an earlier failure: confirmed if the slot is still free, otherwise
+     `paid-slot-conflict`;
+   - `failed` or `cancelled` → `payment-failed`; `expired` → `payment-expired`. Neither ever replaces a success.
 6. The patient lands on `/user/confirmation/[appointmentId]`, which shows confirmed / pending / failed / expired /
    conflict, with **Try payment again** (a new appointment, new `orderNo`, new hold) for failed or expired payments.
+   YagoutPay is asked about the old payment first, so a patient who has paid is not sent to pay again.
 
-Yagout has no status-enquiry API, so the return POST is the only signal. If a patient closes the browser on Yagout's
-page after paying, no return arrives; the hold expires and the payment must be reconciled from the hospital's Yagout
-settlement report (search by order number or `pg_ref`).
+Refunds and disputes are not handled: their webhooks are logged and must be dealt with in the YagoutPay portal.
 
 ## Appointment statuses added
 
 | Status | Meaning | Slot |
 |---|---|---|
 | `pending-payment` with `paymentExpiresAt` in the future | Patient is paying | Held |
-| `payment-expired` | Hold lapsed without a result | Free |
+| `payment-expired` | Hold or checkout session lapsed without a payment | Free |
 | `payment-failed` | Yagout reported failure | Free |
 | `payment-failed` with `paidAmount` set | Yagout reported success for a different amount. **Needs action** | Free |
 | `paid-slot-conflict` | Paid after the hold lapsed and someone else took the slot. **Refund or rebook** | Not held |
 
-Hospital admin lists and reports show payment method, `pg_ref`, paid amount and paid time, and highlight the
+Hospital admin lists and reports show payment method, YagoutPay reference, paid amount and paid time, and highlight the
 "needs action" rows.
 
-## What NibTena must set up with Yagout (once)
+## Server setup (once)
 
-1. **Whitelist the domain** that serves the hand-off page: the host of `NEXT_PUBLIC_BASE_URL`
-   (e.g. `appointments.example.com`). Yagout accepts the hosted checkout only from whitelisted domains.
-2. **Register the return URLs** (exactly; Yagout allows only letters, digits, `/` and `_` in the path, no query string):
-   - `https://<your host>/api/payments/yagout/return/success`
-   - `https://<your host>/api/payments/yagout/return/failure`
-3. Set the env vars in `.env.example`: `YAGOUTPAY_AGGREGATOR_ID`, `YAGOUTPAY_POST_URL` (UAT or production),
-   `YAGOUTPAY_ALLOWED_HOSTS`, `NEXT_PUBLIC_BASE_URL`, `HOSPITAL_SECRET_KEY`, `YAGOUT_PAYMENT_HOLD_MINUTES`,
-   `YAGOUT_FALLBACK_EMAIL`, `CRON_SECRET`, and the SMS provider variables. No merchant ID or key goes in env.
-4. Schedule `POST /api/cron/expire-payment-holds` with header `x-cron-secret: $CRON_SECRET` (e.g. every 5 minutes).
-   Availability also expires holds lazily, so this only keeps lists tidy.
-
-Ask Yagout whether each hospital's merchant also needs the domain and return URLs registered against its own `me_id`.
+1. Apply the migrations `20261231000000_yagout_checkout_api` and `20261231010000_remove_payment_settings_permission`.
+2. Set `NEXT_PUBLIC_BASE_URL` (must be **https**), `HOSPITAL_SECRET_KEY`, `YAGOUT_PAYMENT_HOLD_MINUTES`, `CRON_SECRET`
+   and the SMS provider variables. No YagoutPay key goes in env.
+   These are no longer read and can be removed: `YAGOUTPAY_AGGREGATOR_ID`, `YAGOUTPAY_POST_URL`,
+   `YAGOUTPAY_ALLOWED_HOSTS`, `YAGOUT_FALLBACK_EMAIL`.
+3. Schedule `POST /api/cron/expire-payment-holds` with header `x-cron-secret: $CRON_SECRET` (e.g. every 5 minutes).
+   It catches payments whose return and webhook were both missed.
 
 ## Hospital onboarding
 
-1. The hospital gets its **Merchant ID (`me_id`)** and **Encryption Key** from YagoutPay.
-2. The hospital admin (or a staff role with the **Manage Payment Settings** permission, `PaymentSettings:Manage`) opens
-   **Settings → YagoutPay**, enters both and saves. The key is write-only: after saving it shows "Key saved ✓" and is
-   never shown again. Leave it blank on later saves to keep it.
-3. Click **Test configuration**. It builds, encrypts, hashes and decrypts a sample request with the saved credentials
-   and checks the return URLs and post URL. It does not contact Yagout; the first real payment confirms Yagout has
-   activated the merchant.
-4. The super admin sees "Yagout: configured ✓ / not configured" per hospital in the hospital list, but never the key.
+Hospitals set up for the old API must do this too: the old Merchant ID and Encryption Key do not work with the new API,
+and web booking at a hospital is unavailable until its new keys are saved.
 
-Each `me_id` can belong to only one hospital.
+YagoutPay is set up in the admin portal, not by the hospital, and every change needs two people.
+
+1. The hospital creates its API keys in the YagoutPay portal and gives them to the bank.
+2. A **maker** opens **Hospitals → (hospital) → YagoutPay**, enters the publishable and secret keys and submits. Keys
+   YagoutPay rejects cannot be submitted. Secrets are write-only; leave them blank on later changes to keep them.
+3. Optional: under **Instant payment notifications**, the maker adds the webhook signing secret (`whsec_...`). The
+   webhook URL to register in the YagoutPay portal (events `payment.*` and `checkout.*`) is shown there. Without it,
+   payments are still confirmed by the patient's return, the confirmation page and the cron.
+4. A different admin with the **checker** role approves the request under **Approvals**. The old keys stay in use until
+   then. The checker sees the publishable key and which secrets change, never the secrets.
+5. **Test current keys** checks the approved keys against YagoutPay without raising a payment.
+
+Each publishable key can belong to only one hospital.
+
+## Testing
+
+`node scripts/yagout-selftest.mjs` checks the client, webhook signatures and outcome rules against a fake API. With
+sandbox keys, `--sandbox` also opens and reads back a real sandbox session (see the top of the script).
 
 ## Security notes
 
-- The Yagout key is AES-256-GCM encrypted at rest with `HOSPITAL_SECRET_KEY` (`src/lib/hospital-secret.ts`) and is
-  omitted from every Prisma query by default (`src/lib/prisma.ts`). So are `paymentRequest` and `paymentRaw`.
-- The return route trusts a post only if it decrypts with the appointment's own hospital key.
-- The CSP `form-action` lists the Yagout origins from `YAGOUTPAY_POST_URL` and `YAGOUTPAY_ALLOWED_HOSTS` explicitly.
-- `|` and `~` are stripped from free text (patient name) before it enters the request.
+- The secret key and webhook secret are AES-256-GCM encrypted at rest with `HOSPITAL_SECRET_KEY`
+  (`src/lib/hospital-secret.ts`) and are omitted from every Prisma query by default (`src/lib/prisma.ts`). So are
+  `paymentRequest` and `paymentRaw`.
+- A proposed secret is encrypted in the pending `HospitalRequest` too, and is removed from it once reviewed.
+- Outcomes come only from the status API, asked with the appointment's own hospital's keys.
+- Webhooks must carry a valid signature under that hospital's secret, at most 5 minutes old, and may only name that
+  hospital's appointments.
+- Patients are only ever sent to an https page on `yagoutpay.com`.
 - OTP sends are limited per phone (3 per 15 min) and per IP (10 per 15 min); verification per IP (30 per 15 min) on top
   of the existing per-phone lockout.

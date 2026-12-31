@@ -124,7 +124,7 @@ export default function ReportsPageContent({ hospitalId }: { hospitalId: number 
       'Status': appt.status,
       'Fee (ETB)': appt.doctor?.consultationFee || 0,
       'Payment Method': paymentMethodLabel(appt.paymentMethod),
-      'Yagout pg_ref': appt.paymentRef || '',
+      'Yagout reference': appt.paymentRef || '',
       'Order No': appt.orderNo || '',
       'Paid Amount (ETB)': appt.paidAmount ?? '',
       'Paid At': appt.paidAt ? format(new Date(appt.paidAt), 'yyyy-MM-dd HH:mm') : '',
@@ -262,7 +262,7 @@ export default function ReportsPageContent({ hospitalId }: { hospitalId: number 
                             </TableCell>
                             <TableCell className="text-sm">
                               <div>{paymentMethodLabel(appt.paymentMethod)}</div>
-                              {appt.paymentRef && <div className="text-xs text-muted-foreground">pg_ref {appt.paymentRef}</div>}
+                              {appt.paymentRef && <div className="text-xs text-muted-foreground">Ref {appt.paymentRef}</div>}
                               {appt.paidAmount != null && (
                                 <div className="text-xs text-muted-foreground">
                                   {appt.paidAmount.toFixed(2)} ETB{appt.paidAt ? ` · ${format(new Date(appt.paidAt), 'PP p')}` : ''}

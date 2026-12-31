@@ -87,7 +87,7 @@ export default function SuperAdminHeader() {
                         className="flex items-center gap-3 rounded-lg px-3 py-2 text-muted-foreground transition-all hover:text-primary"
                         >
                         <CircleUser className="h-5 w-5" />
-                        Super Admins
+                        Users
                     </Link>}
                     {visible.email && <Link
                         href="/super-admin/email"
@@ -121,7 +121,7 @@ export default function SuperAdminHeader() {
               (saRole === 'checker' && 'bg-sky-100 text-sky-800 border border-sky-300') ||
               'bg-emerald-100 text-emerald-800 border border-emerald-300'
             } style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6 }}>
-              {saRole === 'both' ? 'Super Admin (Maker+Checker)' : saRole.charAt(0).toUpperCase() + saRole.slice(1)}
+              {saRole === 'both' ? 'Admin (Maker+Checker)' : saRole.charAt(0).toUpperCase() + saRole.slice(1)}
             </span>
           )}
         </header>

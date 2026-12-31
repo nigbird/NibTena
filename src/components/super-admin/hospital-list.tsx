@@ -2,7 +2,7 @@
 'use client';
 
 import { useState } from 'react';
-import { MoreHorizontal, Trash2, Edit, PowerOff, Power, MailCheck } from 'lucide-react';
+import { MoreHorizontal, Trash2, Edit, PowerOff, Power, MailCheck, CreditCard } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -44,10 +44,11 @@ import { useSession } from 'next-auth/react';
 type HospitalListProps = {
   hospitals: Hospital[];
   onEdit: (hospital: Hospital) => void;
+  onYagout: (hospital: Hospital) => void;
   onActionSuccess: () => void;
 };
 
-export default function HospitalList({ hospitals, onEdit, onActionSuccess }: HospitalListProps) {
+export default function HospitalList({ hospitals, onEdit, onYagout, onActionSuccess }: HospitalListProps) {
   const [isAlertOpen, setIsAlertOpen] = useState(false);
   const [selectedHospital, setSelectedHospital] = useState<Hospital | null>(null);
   const { toast } = useToast();
@@ -154,6 +155,9 @@ export default function HospitalList({ hospitals, onEdit, onActionSuccess }: Hos
                         <DropdownMenuLabel>Actions</DropdownMenuLabel>
                         <DropdownMenuItem onClick={() => onEdit(hospital)}>
                           <Edit className="mr-2 h-4 w-4" /> Edit
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => onYagout(hospital)}>
+                          <CreditCard className="mr-2 h-4 w-4" /> YagoutPay
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => handleToggleStatus(hospital)}>
                           {hospital.status === 'active' ? <PowerOff className="mr-2 h-4 w-4 text-orange-500" /> : <Power className="mr-2 h-4 w-4 text-green-500" />}

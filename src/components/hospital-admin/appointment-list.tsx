@@ -104,7 +104,7 @@ export default function AppointmentList({ appointments, doctors, onEdit, onActio
   const renderPayment = (appointment: EnrichedAppointment) => (
     <div className="text-sm">
       <div>{paymentMethodLabel(appointment.paymentMethod)}</div>
-      {appointment.paymentRef && <div className="text-xs text-muted-foreground">pg_ref {appointment.paymentRef}</div>}
+      {appointment.paymentRef && <div className="text-xs text-muted-foreground">Ref {appointment.paymentRef}</div>}
       {appointment.paidAmount != null && (
         <div className="text-xs text-muted-foreground">
           {appointment.paidAmount.toFixed(2)} ETB{appointment.paidAt ? ` · ${format(new Date(appointment.paidAt), 'PP p')}` : ''}

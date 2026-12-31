@@ -11,6 +11,7 @@ import { getHospitals, getHospitalsCount } from './actions';
 import type { Hospital } from '@/lib/definitions';
 import HospitalList from '@/components/super-admin/hospital-list';
 import HospitalFormDrawer from '@/components/super-admin/hospital-form-drawer';
+import YagoutDrawer from '@/components/super-admin/yagout-drawer';
 import PaginationControls from '@/components/PaginationControls';
 import { useSession } from 'next-auth/react';
 
@@ -28,6 +29,7 @@ function HospitalsPageContent() {
   const [totalHospitals, setTotalHospitals] = useState(0);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [editingHospital, setEditingHospital] = useState<Hospital | null>(null);
+  const [yagoutHospital, setYagoutHospital] = useState<Hospital | null>(null);
   const [searchTerm, setSearchTerm] = useState(query);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -98,6 +100,11 @@ function HospitalsPageContent() {
         onActionSuccess={handleActionSuccess}
         hospitalToEdit={editingHospital}
       />
+      <YagoutDrawer
+        hospital={yagoutHospital}
+        onClose={() => setYagoutHospital(null)}
+        onSubmitted={() => setYagoutHospital(null)}
+      />
 
       <Card>
         <CardHeader>
@@ -123,6 +130,7 @@ function HospitalsPageContent() {
             <HospitalList
               hospitals={hospitals}
               onEdit={handleEditClick}
+              onYagout={setYagoutHospital}
               onActionSuccess={handleActionSuccess}
             />
           ) : (

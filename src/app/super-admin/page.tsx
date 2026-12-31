@@ -66,7 +66,7 @@ export default async function SuperAdminDashboard() {
     <>
        <div className="mb-4">
         <h1 className="font-headline text-3xl font-bold tracking-tight">
-          Super Admin Dashboard
+          Admin Dashboard
         </h1>
         <p className="mt-1 text-lg text-muted-foreground">
           Global overview of the NibAppointment platform.

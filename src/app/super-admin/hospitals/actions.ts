@@ -14,6 +14,7 @@ import { sendWelcomeEmail, sendSetPasswordEmail } from '@/lib/email-actions';
 import { Prisma } from '@prisma/client';
 import { createAuditLog } from '@/lib/audit';
 import { getVerifiedUser } from '@/lib/permissions';
+import { YAGOUT_REQUEST, describeYagoutChanges, reviewYagoutRequest } from '@/lib/yagout-change-request';
 
 const HospitalFormSchema = z.object({
   name: z.string().min(2, { message: 'Hospital name must be at least 2 characters.' }),
@@ -65,7 +66,7 @@ export async function saveHospital(
   const user = await getVerifiedUser();
   if (!user || user.role !== 'superadmin') {
     return {
-      message: 'Unauthorized: only super admins can manage hospitals.',
+      message: 'Unauthorized: only admins can manage hospitals.',
       success: false,
     };
   }
@@ -73,7 +74,7 @@ export async function saveHospital(
   const canMake = superAdminRole === 'maker' || superAdminRole === 'both';
   if (!canMake) {
     return {
-      message: 'Only maker super admins can create or edit hospitals.',
+      message: 'Only makers can create or edit hospitals.',
       success: false,
     };
   }
@@ -301,12 +302,12 @@ export async function updateHospitalStatus(hospitalId: number, status: 'active' 
   try {
     const user = await getVerifiedUser();
     if (!user || user.role !== 'superadmin') {
-      return { success: false, message: 'Unauthorized: only super admins can update hospital status.' };
+      return { success: false, message: 'Unauthorized: only admins can update hospital status.' };
     }
     const superAdminRole = user.superAdminRole || 'maker';
     const canMake = superAdminRole === 'maker' || superAdminRole === 'both';
     if (!canMake) {
-      return { success: false, message: 'Only maker super admins can update hospital status.' };
+      return { success: false, message: 'Only makers can update hospital status.' };
     }
 
     // Convert direct status update to a request-based flow for Maker/Checker
@@ -357,12 +358,12 @@ export async function updateHospitalStatus(hospitalId: number, status: 'active' 
 export async function deleteHospital(hospitalId: number): Promise<{ success: boolean; message: string }> {
   const user = await getVerifiedUser();
   if (!user || user.role !== 'superadmin') {
-    return { success: false, message: 'Unauthorized: only super admins can delete hospitals.' };
+    return { success: false, message: 'Unauthorized: only admins can delete hospitals.' };
   }
   const superAdminRole = user.superAdminRole || 'maker';
   const canMake = superAdminRole === 'maker' || superAdminRole === 'both';
   if (!canMake) {
-    return { success: false, message: 'Only maker super admins can delete hospitals.' };
+    return { success: false, message: 'Only makers can delete hospitals.' };
   }
   const actingSuperAdminId = user.id;
 
@@ -462,18 +463,17 @@ export async function getHospitals(page: number, limit: number, query: string) {
       imageUrl: true,
       accountNumber: true,
       mustChangePassword: true,
-      yagoutMeId: true,
-      yagoutEncryptionKey: true,
+      yagoutPublishableKey: true,
+      yagoutSecretKey: true,
     } as any,
     orderBy: { name: 'asc' },
     skip: (page - 1) * limit,
     take: limit,
   });
-  // Super admins see only whether YagoutPay is configured: the me_id and the
-  // (encrypted) key are read to work that out and never leave the server.
-  return results.map(({ yagoutMeId, yagoutEncryptionKey, ...hospital }: any) => ({
+  // The keys are read only to work out whether YagoutPay is configured.
+  return results.map(({ yagoutPublishableKey, yagoutSecretKey, ...hospital }: any) => ({
     ...hospital,
-    yagoutConfigured: !!yagoutMeId && !!yagoutEncryptionKey,
+    yagoutConfigured: !!yagoutPublishableKey && !!yagoutSecretKey,
   }));
 }
 
@@ -578,7 +578,7 @@ export async function getPendingHospitals() {
 export async function reviewHospital(hospitalId: number, decision: 'approved' | 'rejected') {
   const user = await getVerifiedUser();
   if (!user || user.role !== 'superadmin') {
-    return { success: false, message: 'Unauthorized: only super admins can review hospitals.' };
+    return { success: false, message: 'Unauthorized: only admins can review hospitals.' };
   }
 
   const actingSuperAdminId = user.id;
@@ -586,7 +586,7 @@ export async function reviewHospital(hospitalId: number, decision: 'approved' | 
 
   const canCheck = superAdminRole === 'checker' || superAdminRole === 'both';
   if (!canCheck) {
-    return { success: false, message: 'Only checker super admins can approve or reject hospitals.' };
+    return { success: false, message: 'Only checkers can approve or reject hospitals.' };
   }
 
   const hospital = await prisma.hospital.findUnique({ where: { id: hospitalId }, select: { createdBySuperAdminId: true as any, approvalStatus: true as any } as any }) as any;
@@ -677,6 +677,9 @@ export async function getPendingHospitalRequests() {
           bankBranch: true,
           imageUrl: true,
           status: true,
+          yagoutPublishableKey: true,
+          yagoutSecretKey: true,
+          yagoutWebhookSecret: true,
         },
       },
       maker: {
@@ -686,9 +689,22 @@ export async function getPendingHospitalRequests() {
     orderBy: { createdAt: 'desc' },
   });
 
-  // Filter out password from proposedChanges in the response
-  return requests.map((req) => {
+  // Filter out passwords and YagoutPay secrets: this goes to the browser.
+  return requests.map(({ hospital: { yagoutPublishableKey, yagoutSecretKey, yagoutWebhookSecret, ...hospital }, ...request }) => {
+    const req = { ...request, hospital };
     const proposedChanges = req.proposedChanges as any;
+    if (req.actionType === YAGOUT_REQUEST) {
+      return {
+        ...req,
+        hospital: {
+          ...hospital,
+          yagoutPublishableKey,
+          yagoutSecretKey: yagoutSecretKey ? 'Saved (hidden)' : null,
+          yagoutWebhookSecret: yagoutWebhookSecret ? 'Saved (hidden)' : null,
+        },
+        proposedChanges: describeYagoutChanges(proposedChanges),
+      };
+    }
     if (proposedChanges && typeof proposedChanges === 'object') {
       const { password, ...safeChanges } = proposedChanges;
       return { ...req, proposedChanges: safeChanges };
@@ -704,7 +720,7 @@ export async function reviewHospitalRequest(
 ): Promise<{ success: boolean; message: string }> {
   const user = await getVerifiedUser();
   if (!user || user.role !== 'superadmin') {
-    return { success: false, message: 'Unauthorized: only super admins can review requests.' };
+    return { success: false, message: 'Unauthorized: only admins can review requests.' };
   }
 
   const actingSuperAdminId = user.id;
@@ -712,7 +728,7 @@ export async function reviewHospitalRequest(
 
   const canCheck = superAdminRole === 'checker' || superAdminRole === 'both';
   if (!canCheck) {
-    return { success: false, message: 'Only checker super admins can approve or reject requests.' };
+    return { success: false, message: 'Only checkers can approve or reject requests.' };
   }
 
   try {
@@ -744,6 +760,27 @@ export async function reviewHospitalRequest(
 
     if (request.makerId === actingSuperAdminId) {
       return { success: false, message: 'Makers cannot approve their own requests.' };
+    }
+
+    if (request.actionType === YAGOUT_REQUEST) {
+      const result = await reviewYagoutRequest(
+        { requestId, hospitalId: request.hospitalId, checkerId: actingSuperAdminId, comments: comments || null },
+        request.proposedChanges,
+        decision,
+      );
+      if (result.success) {
+        await createAuditLog({
+          actorId: actingSuperAdminId,
+          actorType: 'SuperAdmin',
+          action: 'REVIEW_HOSPITAL_REQUEST',
+          targetId: request.hospitalId,
+          targetType: 'Hospital',
+          changes: { requestId, decision, actionType: request.actionType, ...describeYagoutChanges(request.proposedChanges) },
+        });
+        revalidatePath('/super-admin/hospitals');
+        revalidatePath('/super-admin/hospital-approvals');
+      }
+      return result;
     }
 
     // Update request status

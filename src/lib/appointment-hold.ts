@@ -10,9 +10,13 @@ import { prisma } from '@/lib/prisma';
  * `paymentExpiresAt`, so nothing here touches them.
  */
 
+// A YagoutPay checkout session can be paid for about 10 minutes, so a shorter
+// hold would let someone pay for a slot that has already been released.
+const MIN_HOLD_MINUTES = 12;
+
 export function paymentHoldMinutes(): number {
   const raw = Number(process.env.YAGOUT_PAYMENT_HOLD_MINUTES);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 20;
+  return Number.isFinite(raw) && raw > 0 ? Math.max(Math.floor(raw), MIN_HOLD_MINUTES) : 20;
 }
 
 /** Appointments that occupy their slot as of `now`. */

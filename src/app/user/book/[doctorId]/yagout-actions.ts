@@ -7,20 +7,22 @@ import { prisma } from '@/lib/prisma';
 import { verifyCsrfToken } from '@/lib/csrf';
 import { getWebPatientFromCookie } from '@/lib/session';
 import { createAuditLog } from '@/lib/audit';
-import { encryptYagout, yagoutHash } from '@/lib/yagout-crypto';
 import {
-  buildHostedMerchantRequest,
-  YAGOUT_CHANNEL_WEB,
-  YAGOUT_COUNTRY,
-  YAGOUT_CURRENCY,
-  YAGOUT_TXN_TYPE,
-} from '@/lib/yagout-request';
+  createYagoutSession,
+  isYagoutCheckoutUrl,
+  normalizeYagoutPhone,
+  YAGOUT_MIN_AMOUNT,
+  YagoutApiError,
+} from '@/lib/yagout-api';
 import {
+  appBaseUrl,
   isYagoutConfiguredForHospital,
   resolveYagoutConfigForHospital,
   yagoutReturnUrls,
   type YagoutConfig,
 } from '@/lib/yagout-client';
+import { YAGOUT_CURRENCY } from '@/lib/yagout-outcome';
+import { syncYagoutPayment } from '@/lib/yagout-settlement';
 import { hasEarlierSlotHolder, paymentHoldMinutes } from '@/lib/appointment-hold';
 import { AppointmentFormSchema, isBookableSlot, normalizePhoneNumber } from './booking-shared';
 
@@ -47,33 +49,10 @@ export async function getYagoutAvailability(hospitalId: number): Promise<{ avail
   return { available: await isYagoutConfiguredForHospital(hospitalId) };
 }
 
-// "|" and "~" frame Yagout's request; a name containing one would shift every
-// later field. Strip them (and control characters) rather than reject a
-// patient for punctuation in their name.
-function framingSafe(value: string, max = 100): string {
-  return value.replace(/[|~\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-}
-
 /**
- * Yagout takes the local 9-digit mobile number (9XXXXXXXX / 7XXXXXXXX), not
- * the 251-prefixed form we store. Returns null if it is not a valid one.
- */
-function toYagoutMobile(input: string): string | null {
-  let digits = String(input || '').replace(/\D/g, '');
-  if (digits.startsWith('251')) digits = digits.slice(3);
-  if (digits.startsWith('0')) digits = digits.slice(1);
-  return /^[79]\d{8}$/.test(digits) ? digits : null;
-}
-
-function baseUrl(): string | null {
-  const url = process.env.NEXT_PUBLIC_BASE_URL?.trim();
-  return url ? url.replace(/\/$/, '') : null;
-}
-
-/**
- * Creates the held appointment and stores the signed hand-off form for it.
+ * Creates the held appointment and opens the YagoutPay checkout session for it.
  * Never reuses an order number: a retry is a new appointment with a new one,
- * so a late return for an old order still finds the appointment it paid for.
+ * so a late result for an old order still finds the appointment it paid for.
  */
 async function raiseYagoutPayment(input: {
   patient: { id: number; name: string; phone: string; email?: string | null };
@@ -83,19 +62,13 @@ async function raiseYagoutPayment(input: {
   appointmentDate: Date;
   symptoms: string;
   config: YagoutConfig;
-  /** 9-digit number the payer uses on Yagout; may differ from the patient's. */
+  /** Local-form number (09...) the payer uses on Yagout; may differ from the patient's. */
   paymentMobile: string;
   retryOf?: string;
 }): Promise<YagoutBookingState> {
-  const root = baseUrl();
-  if (!root) {
-    console.error('[YAGOUT] NEXT_PUBLIC_BASE_URL is not set; cannot build return URLs');
-    return { success: false, message: NOT_AVAILABLE };
-  }
-
-  const email = input.patient.email?.trim() || process.env.YAGOUT_FALLBACK_EMAIL?.trim();
-  if (!email) {
-    console.error('[YAGOUT] Patient has no email and YAGOUT_FALLBACK_EMAIL is not set');
+  const root = appBaseUrl();
+  if (!root?.startsWith('https://')) {
+    console.error('[YAGOUT] NEXT_PUBLIC_BASE_URL must be an https URL; YagoutPay refuses other return URLs');
     return { success: false, message: NOT_AVAILABLE };
   }
 
@@ -105,10 +78,11 @@ async function raiseYagoutPayment(input: {
     return { success: false, message: 'This doctor has no consultation fee set. Please contact the hospital.' };
   }
 
-  // Formatted once and reused: the same string must go into txn_details and
-  // the hash, or the gateway rejects the request with no useful error.
+  if (fee < YAGOUT_MIN_AMOUNT) {
+    return { success: false, message: 'This consultation fee is too small to be paid online. Please contact the hospital.' };
+  }
+
   const amount = fee.toFixed(2);
-  // Alphanumeric only. randomUUID()'s hyphens are not allowed in order_no.
   const orderNo = crypto.randomBytes(12).toString('hex');
   const paymentExpiresAt = addMinutes(new Date(), paymentHoldMinutes());
 
@@ -136,59 +110,39 @@ async function raiseYagoutPayment(input: {
     return { success: false, message: 'Someone else just booked this time slot. Please choose another.' };
   }
 
-  const { successUrl, failureUrl } = yagoutReturnUrls(root);
-  let merchantRequest: string;
-  let hash: string;
+  let checkout: { sessionId: string; checkoutUrl: string };
   try {
-    const plaintext = buildHostedMerchantRequest({
-      txn: {
-        agId: input.config.aggregatorId,
-        meId: input.config.meId,
-        orderNo,
-        amount,
-        country: YAGOUT_COUNTRY,
-        currency: YAGOUT_CURRENCY,
-        txnType: YAGOUT_TXN_TYPE,
-        successUrl,
-        failureUrl,
-        channel: YAGOUT_CHANNEL_WEB,
-      },
-      cust: {
-        custName: framingSafe(input.patient.name),
-        emailId: framingSafe(email, 100),
-        mobileNo: input.paymentMobile,
-        isLoggedIn: 'Y',
-      },
-      other: {
-        udf1: appointment.id,
-        udf2: String(input.hospitalId),
-      },
+    const session = await createYagoutSession(input.config, {
+      requestId: orderNo,
+      amount: Number(amount),
+      description: 'Medical appointment',
+      customerPhone: input.paymentMobile,
+      ...yagoutReturnUrls(root, orderNo),
     });
-    merchantRequest = encryptYagout(plaintext, input.config.encryptionKey);
-    hash = yagoutHash(
-      { meId: input.config.meId, orderNo, amount, country: YAGOUT_COUNTRY, currency: YAGOUT_CURRENCY },
-      input.config.encryptionKey,
-    );
+    if (session.requestId !== orderNo || !isYagoutCheckoutUrl(session.checkoutUrl)) {
+      throw new Error(`YagoutPay returned an unusable session (status ${session.status})`);
+    }
+    checkout = { sessionId: session.sessionId, checkoutUrl: session.checkoutUrl };
   } catch (error) {
-    // Never log the request itself: it carries the patient's details.
-    console.error('[YAGOUT] Could not build merchant request:', (error as Error).message, { appointmentId: appointment.id });
+    const code = error instanceof YagoutApiError ? error.code : undefined;
+    console.error('[YAGOUT] Could not open checkout session:', (error as Error).message, { appointmentId: appointment.id, code });
     await prisma.appointment.updateMany({
       where: { id: appointment.id, status: 'pending-payment' },
       data: { status: 'payment-failed', paymentExpiresAt: new Date() },
     });
-    return { success: false, message: 'We could not start the payment. Please try again.' };
+    if (code === 'customer_phone_required' || code === 'invalid_mobile') {
+      const message = 'YagoutPay did not accept this phone number. Please enter another number for payment.';
+      return { success: false, message, errors: { paymentPhone: [message] } };
+    }
+    return { success: false, message: 'We could not start the payment. Nothing was charged. Please try again.' };
   }
 
-  // Stored exactly as it will be posted. The hand-off page renders these
-  // verbatim and never rebuilds them: only this pair matches this order.
   await prisma.appointment.update({
     where: { id: appointment.id },
     data: {
       paymentRequest: {
-        meId: input.config.meId,
-        postUrl: input.config.postUrl,
-        merchantRequest,
-        hash,
+        ...checkout,
+        publishableKey: input.config.publishableKey,
         amount,
         currency: YAGOUT_CURRENCY,
       },
@@ -203,7 +157,7 @@ async function raiseYagoutPayment(input: {
     targetType: 'Appointment',
     changes: {
       hospitalId: input.hospitalId,
-      meId: input.config.meId,
+      sessionId: checkout.sessionId,
       orderNo,
       amount,
       currency: YAGOUT_CURRENCY,
@@ -271,7 +225,7 @@ export async function initiateYagoutBooking(
   // The payer may pay from a different number than the patient's; blank
   // means the patient's own verified number.
   const rawPaymentPhone = String(formData.get('paymentPhone') || '').trim();
-  const paymentMobile = toYagoutMobile(rawPaymentPhone || patient.phone);
+  const paymentMobile = normalizeYagoutPhone(rawPaymentPhone || patient.phone);
   if (!paymentMobile) {
     const message = 'Please enter a valid phone number for payment (e.g. 912345678).';
     return { success: false, message, errors: { paymentPhone: [message] } };
@@ -315,7 +269,10 @@ export async function initiateYagoutBooking(
 /**
  * "Try payment again" for a failed or expired Yagout booking. Creates a new
  * appointment with a new order number and a new hold; the old one stays as it
- * was so its order number still resolves if a late return ever arrives.
+ * was so its order number still resolves if a late payment ever arrives.
+ *
+ * YagoutPay is asked about the old payment first, so a patient who has in fact
+ * paid is never sent to pay again.
  */
 export async function retryYagoutPayment(appointmentId: string, formData: FormData): Promise<YagoutBookingState> {
   const _csrf = formData.get('_csrf') as string | null;
@@ -326,6 +283,25 @@ export async function retryYagoutPayment(appointmentId: string, formData: FormDa
   const patient = await getWebPatientFromCookie();
   if (!patient) {
     return { success: false, message: 'Please verify your phone number to continue.' };
+  }
+
+  const owned = await prisma.appointment.findFirst({
+    where: { id: String(appointmentId), patientId: patient.id, paymentMethod: 'YAGOUT' },
+    select: { orderNo: true },
+  });
+  if (owned?.orderNo) {
+    try {
+      const result = await syncYagoutPayment(owned.orderNo);
+      if (result.gatewayStatus === 'completed') {
+        return { success: true, redirectTo: `/user/confirmation/${appointmentId}` };
+      }
+      if (result.gatewayStatus === 'open' || result.gatewayStatus === 'pending') {
+        return { success: false, message: 'Your previous payment is still being processed. Please wait a few minutes and try again.' };
+      }
+    } catch (error) {
+      console.error('[YAGOUT] Status check before retry failed:', (error as Error).message);
+      return { success: false, message: 'We could not check your previous payment with YagoutPay. Please try again shortly.' };
+    }
   }
 
   const previous = await prisma.appointment.findFirst({
@@ -345,7 +321,7 @@ export async function retryYagoutPayment(appointmentId: string, formData: FormDa
     return { success: false, message: 'This appointment cannot be paid again.' };
   }
 
-  const paymentMobile = toYagoutMobile(String(formData.get('paymentPhone') || '').trim() || patient.phone);
+  const paymentMobile = normalizeYagoutPhone(String(formData.get('paymentPhone') || '').trim() || patient.phone);
   if (!paymentMobile) {
     return { success: false, message: 'Please enter a valid phone number for payment (e.g. 912345678).' };
   }
@@ -375,5 +351,28 @@ export async function retryYagoutPayment(appointmentId: string, formData: FormDa
   } catch (error) {
     console.error('[YAGOUT] retryYagoutPayment failed:', (error as Error).message);
     return { success: false, message: 'An error occurred while initiating the payment process.' };
+  }
+}
+
+/**
+ * Asks YagoutPay about a pending payment, for the confirmation page to poll:
+ * wallet payments are often still pending when the patient returns.
+ */
+export async function checkYagoutPayment(appointmentId: string, csrfToken: string): Promise<{ status: string | null }> {
+  if (!(await verifyCsrfToken(csrfToken))) return { status: null };
+  const patient = await getWebPatientFromCookie();
+  if (!patient) return { status: null };
+
+  const appointment = await prisma.appointment.findFirst({
+    where: { id: String(appointmentId), patientId: patient.id, paymentMethod: 'YAGOUT' },
+    select: { orderNo: true, status: true },
+  });
+  if (!appointment?.orderNo) return { status: null };
+
+  try {
+    return { status: (await syncYagoutPayment(appointment.orderNo)).status ?? appointment.status };
+  } catch (error) {
+    console.error('[YAGOUT] Status check failed:', (error as Error).message);
+    return { status: appointment.status };
   }
 }

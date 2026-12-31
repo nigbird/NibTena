@@ -32,7 +32,7 @@ const ALL_LINKS: NavLink[] = [
   { href: '/super-admin', label: 'Dashboard', icon: LayoutGrid },
   { href: '/super-admin/hospitals', label: 'Hospitals', icon: Hospital },
   { href: '/super-admin/hospital-approvals', label: 'Approvals', icon: Bell },
-  { href: '/super-admin/create-super-admin', label: 'Super Admins', icon: CircleUser },
+  { href: '/super-admin/create-super-admin', label: 'Users', icon: CircleUser },
   { href: '/super-admin/email', label: 'Email', icon: Mail },
   { href: '/super-admin/reports', label: 'Reports', icon: LineChart },
 ];
@@ -80,10 +80,10 @@ export default function SuperAdminSidebar() {
             <DropdownMenuTrigger asChild>
                  <Button variant="ghost" className="w-full justify-start gap-2 h-auto p-2">
                     <Avatar className="h-10 w-10 border">
-                        <AvatarFallback>SA</AvatarFallback>
+                        <AvatarFallback>A</AvatarFallback>
                     </Avatar>
                     <div className="text-left overflow-hidden">
-                        <p className="font-semibold text-sm leading-tight truncate">{session?.user?.name || 'Super Admin'}</p>
+                        <p className="font-semibold text-sm leading-tight truncate">{session?.user?.name || 'Admin'}</p>
                         <p className="text-xs text-muted-foreground truncate">NibAppointment Platform</p>
                         {saRole && (
                           <span className={cn(
@@ -92,7 +92,7 @@ export default function SuperAdminSidebar() {
                             saRole === 'checker' ? 'bg-sky-100 text-sky-800 border border-sky-300' :
                             'bg-emerald-100 text-emerald-800 border border-emerald-300'
                           )}>
-                            {saRole === 'both' ? 'Super Admin (Maker+Checker)' : saRole.charAt(0).toUpperCase() + saRole.slice(1)}
+                            {saRole === 'both' ? 'Admin (Maker+Checker)' : saRole.charAt(0).toUpperCase() + saRole.slice(1)}
                           </span>
                         )}
                     </div>

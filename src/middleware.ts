@@ -3,16 +3,10 @@ import { NextResponse } from 'next/server';
 import { routePermissions } from './route-permissions';
 import { COOKIE_NAME } from './lib/csrf-common';
 import { validateTokenStructure } from '@/lib/token-validation';
-import { yagoutFormActionOrigins } from '@/lib/yagout-hosts';
-
-// The YagoutPay hand-off page (/user/pay/...) submits a form to Yagout, so
-// form-action must name the gateway's origins explicitly. They come from
-// YAGOUTPAY_POST_URL and YAGOUTPAY_ALLOWED_HOSTS — never a wildcard.
-const FORM_ACTION = ["'self'", ...yagoutFormActionOrigins()].join(' ');
 
 function buildCsp(nonce: string) {
   
-  return `default-src 'self'; script-src 'self' 'nonce-${nonce}' https://www.googletagmanager.com https://www.google-analytics.com; style-src 'self' 'nonce-${nonce}' https://fonts.googleapis.com; img-src 'self' data: blob: https://placehold.co https://images.unsplash.com https://picsum.photos https://hakimethio.org https://ethioistanbulgeneralhospital.com http://old.ethioistanbulgeneralhospital.com https://img.semafor.com https://media.istockphoto.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://www.googletagmanager.com https://www.google-analytics.com https://nominatim.openstreetmap.org; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action ${FORM_ACTION}`;
+  return `default-src 'self'; script-src 'self' 'nonce-${nonce}' https://www.googletagmanager.com https://www.google-analytics.com; style-src 'self' 'nonce-${nonce}' https://fonts.googleapis.com; img-src 'self' data: blob: https://placehold.co https://images.unsplash.com https://picsum.photos https://hakimethio.org https://ethioistanbulgeneralhospital.com http://old.ethioistanbulgeneralhospital.com https://img.semafor.com https://media.istockphoto.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://www.googletagmanager.com https://www.google-analytics.com https://nominatim.openstreetmap.org; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'`;
 }
 
 export default withAuth(

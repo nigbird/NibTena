@@ -6,29 +6,38 @@ import { CenteredCard, DetailRow, PageShell, PortalCard, ctaClass } from '@/comp
 import { prisma } from '@/lib/prisma';
 import { getWebPatientFromCookie } from '@/lib/session';
 import PatientAuth from '@/app/user/appointments/PatientAuth';
-import { YagoutAutoSubmitForm } from './auto-submit-form';
+import { getYagoutSession, isYagoutCheckoutUrl } from '@/lib/yagout-api';
+import { resolveYagoutConfigForHospital } from '@/lib/yagout-client';
+import { CheckoutRedirect } from './checkout-redirect';
 
-/**
- * Hands the patient off to YagoutPay. Modelled on payget's pay/yagout/[token].
- *
- * Yagout will not accept a server-side call for the hosted flow: the request
- * has to arrive as a form POST from a browser on a domain they have
- * whitelisted. A server component reads the signed form fields straight from
- * the appointment, so they are never exposed through a JSON endpoint.
- */
+/** Hands the patient off to the YagoutPay checkout session opened for their booking. */
 
 export const dynamic = 'force-dynamic';
 
 type PageProps = { params: Promise<{ appointmentId: string }> };
 
 type StoredRequest = {
-  meId?: unknown;
-  postUrl?: unknown;
-  merchantRequest?: unknown;
-  hash?: unknown;
+  checkoutUrl?: unknown;
   amount?: unknown;
   currency?: unknown;
 };
+
+/**
+ * Where to send the patient: the checkout page while its session can still be
+ * paid, otherwise our own return route, which records what happened to it.
+ */
+async function handoffUrl(hospitalId: number, orderNo: string, checkoutUrl: string): Promise<string> {
+  try {
+    const session = await getYagoutSession(await resolveYagoutConfigForHospital(hospitalId), orderNo);
+    if (session && session.status !== 'open' && session.status !== 'pending') {
+      return `/api/payments/yagout/return/check/${encodeURIComponent(orderNo)}`;
+    }
+  } catch (error) {
+    // The checkout page reports a finished session itself, so carry on.
+    console.warn('[YAGOUT] Status check before hand-off failed:', (error as Error).message);
+  }
+  return checkoutUrl;
+}
 
 function Notice({ title, message, doctorId }: { title: string; message: string; doctorId?: number }) {
   return (
@@ -62,6 +71,8 @@ export default async function YagoutHandoffPage({ params }: PageProps) {
       paymentExpiresAt: true,
       paymentRequest: true,
       doctorId: true,
+      hospitalId: true,
+      orderNo: true,
       appointmentDate: true,
       appointmentSlot: true,
       doctor: { select: { name: true, specialty: true } },
@@ -93,16 +104,9 @@ export default async function YagoutHandoffPage({ params }: PageProps) {
     );
   }
 
-  // Built when the payment was raised and stored verbatim. Rebuilding here
-  // could produce a different hash, and only the stored pair is the one Yagout
-  // will accept for this order.
   const stored = (appointment.paymentRequest ?? {}) as StoredRequest;
-  if (
-    typeof stored.merchantRequest !== 'string' ||
-    typeof stored.hash !== 'string' ||
-    typeof stored.meId !== 'string' ||
-    typeof stored.postUrl !== 'string'
-  ) {
+  const checkoutUrl = typeof stored.checkoutUrl === 'string' ? stored.checkoutUrl : null;
+  if (!appointment.orderNo || !isYagoutCheckoutUrl(checkoutUrl)) {
     return (
       <Notice
         title="This payment is not ready"
@@ -112,6 +116,7 @@ export default async function YagoutHandoffPage({ params }: PageProps) {
     );
   }
 
+  const href = await handoffUrl(appointment.hospitalId, appointment.orderNo, checkoutUrl);
   const amount = typeof stored.amount === 'string' ? stored.amount : '';
   const currency = typeof stored.currency === 'string' ? stored.currency : 'ETB';
 
@@ -137,12 +142,7 @@ export default async function YagoutHandoffPage({ params }: PageProps) {
             <span className="font-semibold text-foreground">{format(appointment.paymentExpiresAt, 'p')}</span>.
           </p>
 
-          <YagoutAutoSubmitForm
-            postUrl={stored.postUrl}
-            meId={stored.meId}
-            merchantRequest={stored.merchantRequest}
-            hash={stored.hash}
-          />
+          <CheckoutRedirect href={href} />
 
           <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
             <Lock className="h-3 w-3" /> Do not close this window until the payment completes.

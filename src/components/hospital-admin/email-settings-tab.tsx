@@ -85,8 +85,13 @@ export default function EmailSettingsTab({ hospital, initialCustomSettings, glob
             if (!selectedGlobalId) throw new Error("No global configuration selected.");
             await setHospitalEmailPreference(hospital.id, 'global', Number(selectedGlobalId));
         } else {
+            const result = await updateEmailSettings(hospital.id, { ...customSettings, configured: true });
+            if (!result.success) {
+                toast({ variant: 'destructive', title: 'Not saved', description: result.message });
+                setIsSaving(false);
+                return;
+            }
             await setHospitalEmailPreference(hospital.id, 'custom', null);
-            await updateEmailSettings(hospital.id, { ...customSettings, configured: true });
         }
         toast({ title: "Settings Saved", description: "Your email configuration has been updated." });
         onUpdate();

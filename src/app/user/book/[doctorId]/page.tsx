@@ -161,14 +161,14 @@ export default function BookingPage() {
             });
             (window as any).myJsChannel.postMessage({ token: state.paymentToken });
             
-            const transactionId = state.transactionId;
-            if (transactionId) {
+            const appointmentId = state.appointmentId;
+            if (appointmentId) {
               let attempts = 0;
               const maxAttempts = 15; // Poll for 30 seconds
               const pollInterval = setInterval(async () => {
                 try {
                   attempts++;
-                  const response = await fetch(`/api/appointments/status?transactionId=${transactionId}`);
+                  const response = await fetch(`/api/appointments/status?appointmentId=${appointmentId}`);
                   const data = await response.json();
                   
                   if (data.status === 'confirmed') {

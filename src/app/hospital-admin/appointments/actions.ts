@@ -7,18 +7,21 @@ import { revalidatePath } from 'next/cache';
 import type { Appointment } from '@/lib/definitions';
 import { format, parseISO, getDay, parse as parseTime, isToday, isPast } from 'date-fns';
 import { prisma } from '@/lib/prisma';
-import { requireHospitalPermission, getVerifiedUser } from '@/lib/permissions';
+import { requireAnyHospitalPermission, requireHospitalPermission, getVerifiedUser, type VerifiedUser } from '@/lib/permissions';
 import { verifyCsrfToken } from '@/lib/csrf';
 import { isTimeInRanges, isBefore, isEqual, isAfter } from '@/lib/time-utils';
+import { createAuditLog } from '@/lib/audit';
+import { toCanonicalPhone } from '@/lib/phone';
+import { adoptLegacyPatientPhone } from '@/lib/patient-phone';
 
 const AppointmentFormSchema = z.object({
   patientName: z.string().min(2, { message: 'Patient name must be at least 2 characters.' }),
   patientPhone: z.string().min(9, { message: 'Please enter a valid phone number.' }),
   patientAge: z.coerce.number().gt(0, { message: 'Please enter a valid age.' }),
-  patientGender: z.enum(['male', 'female'], { required_error: 'Please select a gender.' }),
-  doctorId: z.coerce.number({required_error: 'Please select a doctor.'}),
-  appointmentDate: z.string({ required_error: 'Please select a date.' }).min(1, 'Date is required.'),
-  appointmentSlot: z.string({ required_error: 'Please select a time slot.' }).regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Invalid time format. Use HH:mm."),
+  patientGender: z.enum(['male', 'female'], { error: 'Please select a gender.' }),
+  doctorId: z.coerce.number({ error: 'Please select a doctor.' }),
+  appointmentDate: z.string({ error: 'Please select a date.' }).min(1, 'Date is required.'),
+  appointmentSlot: z.string({ error: 'Please select a time slot.' }).regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Invalid time format. Use HH:mm."),
   symptoms: z.string().optional(),
 });
 
@@ -37,13 +40,45 @@ export type AppointmentFormState = {
   success?: boolean;
 };
 
-async function findOrCreatePatient(phone: string, defaults: { name: string, age: number, gender: 'male' | 'female' }) {
-    return await prisma.patient.upsert({
-        where: { phone },
-        update: { name: defaults.name, age: defaults.age, gender: defaults.gender },
-        create: { phone, name: defaults.name, age: defaults.age, gender: defaults.gender },
-    });
+/**
+ * Finds the patient with this phone number, or adds them. A patient record is
+ * shared by every hospital, so once the patient has also booked elsewhere this
+ * hospital can fill in details that are missing but not replace them.
+ */
+async function findOrCreatePatient(
+  hospitalId: number,
+  enteredPhone: string,
+  details: { name: string, age: number, gender: 'male' | 'female' },
+): Promise<{ id: number, keptName: string | null }> {
+  const phone = toCanonicalPhone(enteredPhone);
+  await adoptLegacyPatientPhone(phone);
+
+  const include = { appointments: { where: { hospitalId: { not: hospitalId } }, select: { id: true }, take: 1 } };
+  const existing = await prisma.patient.findUnique({ where: { phone }, include })
+    // This form used to save the number exactly as it was typed.
+    ?? await prisma.patient.findUnique({ where: { phone: enteredPhone.trim() }, include });
+  if (!existing) {
+    const created = await prisma.patient.create({ data: { phone, ...details } });
+    return { id: created.id, keptName: null };
+  }
+
+  const isShared = existing.appointments.length > 0;
+  await prisma.patient.update({
+    where: { id: existing.id },
+    data: isShared
+      ? { phone, age: existing.age ?? details.age, gender: existing.gender ?? details.gender }
+      : { phone, ...details },
+  });
+  return { id: existing.id, keptName: isShared && existing.name !== details.name ? existing.name : null };
 }
+
+function auditActorType(user: VerifiedUser): 'SuperAdmin' | 'HospitalAdmin' | 'User' {
+  if (user.role === 'superadmin') return 'SuperAdmin';
+  return user.entityType === 'hospital' ? 'HospitalAdmin' : 'User';
+}
+
+// The statuses staff may set. Payment statuses are set by the payment code only.
+const StaffStatusSchema = z.enum(['confirmed', 'completed', 'cancelled', 'rescheduled', 'checked-in', 'in-progress']);
 
 export async function saveAppointment(
   hospitalId: number,
@@ -75,7 +110,18 @@ export async function saveAppointment(
   }
   
   const { appointmentDate, doctorId, appointmentSlot, patientName, patientPhone, patientAge, patientGender, ...rest } = validatedFields.data;
-  
+
+  if (!/^251\d{9}$/.test(toCanonicalPhone(patientPhone))) {
+    const message = 'Please enter a valid phone number.';
+    return { success: false, message, errors: { patientPhone: [message] } };
+  }
+
+  if (appointmentId) {
+    // The permission above is for hospitalId; make sure the appointment is that hospital's too.
+    const existing = await prisma.appointment.findFirst({ where: { id: appointmentId, hospitalId }, select: { id: true } });
+    if (!existing) return { success: false, message: 'Appointment not found.' };
+  }
+
   // Parse the date string as a local date to avoid timezone shifts caused by `new Date('YYYY-MM-DD')`
   const appointmentDateObj = parseTime(appointmentDate, 'yyyy-MM-dd', new Date());
 
@@ -138,7 +184,7 @@ export async function saveAppointment(
         return { success: false, message: "This doctor does not have a schedule for the selected day." };
     }
 
-    const patient = await findOrCreatePatient(patientPhone, { name: patientName, age: patientAge, gender: patientGender });
+    const patient = await findOrCreatePatient(hospitalId, patientPhone, { name: patientName, age: patientAge, gender: patientGender });
 
     const dataToSave = {
       ...rest,
@@ -151,15 +197,26 @@ export async function saveAppointment(
       symptoms: validatedFields.data.symptoms || '',
     };
 
-    if (appointmentId) {
-      await prisma.appointment.update({ where: { id: appointmentId }, data: dataToSave });
-    } else {
-      await prisma.appointment.create({ data: { ...dataToSave, status: 'confirmed' } });
-    }
+    const saved = appointmentId
+      ? await prisma.appointment.update({ where: { id: appointmentId, hospitalId }, data: dataToSave })
+      : await prisma.appointment.create({ data: { ...dataToSave, status: 'confirmed' } });
+
+    await createAuditLog({
+      actorId: user.id,
+      actorType: auditActorType(user),
+      action: appointmentId ? 'UPDATE_APPOINTMENT' : 'CREATE_APPOINTMENT',
+      targetId: saved.id,
+      targetType: 'Appointment',
+      changes: { hospitalId, doctorId, patientId: patient.id, appointmentDate, appointmentSlot: formattedSlot },
+    });
+
     revalidatePath('/hospital-admin/appointments');
+    const keptNote = patient.keptName
+      ? ` This phone number is already registered to ${patient.keptName}, so the patient's own details were kept.`
+      : '';
     return {
       success: true,
-      message: `Appointment ${appointmentId ? 'updated' : 'added'} successfully.`,
+      message: `Appointment ${appointmentId ? 'updated' : 'added'} successfully.${keptNote}`,
     };
   } catch (error) {
     console.error('Save appointment error:', error);
@@ -172,14 +229,23 @@ export async function saveAppointment(
 
 export async function updateAppointmentStatus(appointmentId: string, status: 'confirmed' | 'completed' | 'cancelled' | 'rescheduled' | 'checked-in' | 'in-progress') {
   try {
-    const appt = await prisma.appointment.findUnique({ where: { id: appointmentId }, select: { hospitalId: true } });
+    if (!StaffStatusSchema.safeParse(status).success) return { success: false, message: 'Invalid status.' };
+    const appt = await prisma.appointment.findUnique({ where: { id: appointmentId }, select: { hospitalId: true, status: true } });
     if (!appt) return { success: false, message: 'Not found.' };
     const user = await getVerifiedUser();
     if (!user) return { success: false, message: 'Unauthorized' };
     const allowed = await requireHospitalPermission('Appointments:Update', appt.hospitalId);
     if (!allowed) return { success: false, message: 'Unauthorized' };
 
-    const updatedAppointment = await prisma.appointment.update({ where: { id: appointmentId }, data: { status } });
+    await prisma.appointment.update({ where: { id: appointmentId }, data: { status } });
+    await createAuditLog({
+      actorId: user.id,
+      actorType: auditActorType(user),
+      action: 'UPDATE_APPOINTMENT_STATUS',
+      targetId: appointmentId,
+      targetType: 'Appointment',
+      changes: { from: appt.status, to: status },
+    });
     revalidatePath('/hospital-admin/appointments');
     revalidatePath(`/doctor-portal/appointments`);
     // Ensure queue views refresh when appointment status changes
@@ -193,15 +259,25 @@ export async function updateAppointmentStatus(appointmentId: string, status: 'co
 
 export async function deleteAppointment(appointmentId: string) {
   try {
-    const appt = await prisma.appointment.findUnique({ where: { id: appointmentId }, select: { hospitalId: true } });
+    const appt = await prisma.appointment.findUnique({
+      where: { id: appointmentId },
+      select: { hospitalId: true, doctorId: true, patientId: true, appointmentDate: true, appointmentSlot: true, status: true },
+    });
     if (!appt) return { success: false, message: 'Not found.' };
-    
-    // Use getVerifiedUser implicitly via requireHospitalPermission, or check explicit auth if needed.
-    // We'll trust requireHospitalPermission to verify the user.
+    const user = await getVerifiedUser();
+    if (!user) return { success: false, message: 'Unauthorized' };
     const allowed = await requireHospitalPermission('Appointments:Delete', appt.hospitalId);
     if (!allowed) return { success: false, message: 'Unauthorized' };
 
     await prisma.appointment.delete({ where: { id: appointmentId } });
+    await createAuditLog({
+      actorId: user.id,
+      actorType: auditActorType(user),
+      action: 'DELETE_APPOINTMENT',
+      targetId: appointmentId,
+      targetType: 'Appointment',
+      changes: { ...appt, appointmentDate: appt.appointmentDate.toISOString() },
+    });
     revalidatePath('/hospital-admin/appointments');
     return { success: true, message: 'Appointment deleted successfully.' };
   } catch (error) {
@@ -272,11 +348,17 @@ export async function getAppointmentsCount(hospitalId: number, query: string) {
 }
 
 export async function getDoctorsByHospitalId(hospitalId: number) {
+    if (!(await requireAnyHospitalPermission(['Appointments:View', 'Doctors:View'], hospitalId))) return [];
     return await prisma.doctor.findMany({ where: { hospitals: { some: { hospitalId } } }, select: { id: true, name: true, specialty: true, imageUrl: true, status: true } });
 }
 
 export async function getDoctorScheduleForDate(doctorId: number, date: string, hospitalId: number) {
   if (!doctorId || !date) return null;
+  const allowed = await requireAnyHospitalPermission(
+    ['Appointments:View', 'Appointments:Create', 'Appointments:Update', 'Schedules:View'],
+    hospitalId,
+  );
+  if (!allowed) return null;
   // Parse the date string as local date to avoid shifting to previous/next day due to UTC parsing
   const parsedDate = parseTime(date, 'yyyy-MM-dd', new Date());
   const dayIndex = getDay(parsedDate);

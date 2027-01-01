@@ -16,7 +16,13 @@ model SuperAdmin {
   mustChangePassword Boolean @default(true)
   tokenVersion Int    @default(0)
   activeSessionId String?
-  role      String   @default("maker") // "maker" or "checker"
+  role      String   @default("maker") // "maker", "checker" or "both"
+  // A new account cannot sign in until a second super admin approves it, so one
+  // person cannot be both maker and checker by making another account.
+  approvalStatus String @default("approved") // pending, approved
+  createdById   Int?
+  createdBy     SuperAdmin?  @relation("SuperAdminCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAdmins SuperAdmin[] @relation("SuperAdminCreatedBy")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   createdHospitals Hospital[] @relation("HospitalCreatedBy")

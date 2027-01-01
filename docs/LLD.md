@@ -108,7 +108,7 @@ sequenceDiagram
     DB-->>Actions: Appointment updated
 
     loop Poll for Status
-        BookUI->>Actions: GET /api/appointments/status?transactionId=...
+        BookUI->>Actions: GET /api/appointments/status?appointmentId=...
         Actions-->>BookUI: Returns `{status: 'confirmed'}`
     end
     BookUI->>P: Redirects to appointments page
@@ -120,7 +120,7 @@ sequenceDiagram
 | ----------------------------- | ------ | -------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------- |
 | `/api/auth/[...nextauth]`       | GET/POST | Handles all NextAuth.js authentication flows (login, logout, session).   | Varies (credentials, etc.)      | Session data or redirect.                   |
 | `/api/payment/callback`         | POST   | Webhook for the payment gateway to confirm a successful transaction.       | `{txnRef, paidAmount, ...}`     | `{ message: "Payment confirmed." }`         |
-| `/api/appointments/status`    | GET    | Checks the current status of an appointment during the payment process.    | `?transactionId=<uuid>`         | `{ status: "pending-payment" / "confirmed" }` |
+| `/api/appointments/status`    | GET    | Checks the current status of an appointment during the payment process.    | `?appointmentId=<id>`         | `{ status: "pending-payment" / "confirmed" }` |
 | `/api/doctor-data`              | GET    | Fetches detailed information for a single doctor, including hospitals.   | `?id=<doctorId>`                | `{ doctor, doctorHospitals }`               |
 | `/api/uploads`                | POST   | Handles file uploads and saves them to the server.                         | `FormData` with a `file` field. | `{ success, url, filename, ... }`           |
 | `/api/uploads/[filename]`     | GET    | Serves a previously uploaded image file.                                   | `[filename]` in URL path.       | The image file with correct content-type.   |

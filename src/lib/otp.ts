@@ -2,11 +2,17 @@ import crypto from 'crypto';
 import { addMinutes } from 'date-fns';
 import { prisma } from '@/lib/prisma';
 import { getSmsProvider } from '@/lib/sms';
+import { getClientIp } from '@/lib/client-ip';
+import { deriveKey } from '@/lib/derived-key';
+import { maskPhone } from '@/lib/mask';
+import { clearAttempts, consumeLockoutAttempt, consumeWindowedLimit } from '@/lib/rate-limit';
 
 const OTP_LENGTH = 6;
 const DEFAULT_EXPIRY_MINUTES = 5;
 const MAX_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
+// Wrong codes are remembered this long, so after a lock each further wrong code locks again.
+const FAILURE_MEMORY_MINUTES = 24 * 60;
 
 // Windowed limits on sending and verifying, independent of the per-phone
 // failed-attempt lock below. Sending costs money and spams a real person, so
@@ -19,7 +25,7 @@ const VERIFY_WINDOW_MINUTES = 15;
 const VERIFY_MAX_PER_IP = 30;
 
 function getHmacKey() {
-  return process.env.OTP_HMAC_KEY || process.env.OTP_SECRET || 'default_fallback_otp_key';
+  return process.env.OTP_HMAC_KEY || process.env.OTP_SECRET || deriveKey('otp');
 }
 
 export function generateNumericOtp(length = OTP_LENGTH) {
@@ -60,35 +66,9 @@ export async function createAndStoreOtp(phone: string, expiryMinutes = DEFAULT_E
   return otp;
 }
 
-async function getRateLimit(key: string) {
-  return prisma.rateLimit.findUnique({ where: { key } });
-}
-
-async function upsertRateLimit(key: string, attempts: number, firstAttemptAt: Date | null, lockedUntil: Date | null) {
-  // Prisma upsert; fallback if needed
-  try {
-    return await prisma.rateLimit.upsert({
-      where: { key },
-      update: { attempts, firstAttemptAt, lockedUntil },
-      create: { key, type: 'phone', attempts, firstAttemptAt, lockedUntil },
-    });
-  } catch (err) {
-    const existing = await prisma.rateLimit.findUnique({ where: { key } });
-    if (existing) {
-      return prisma.rateLimit.update({ where: { key }, data: { attempts, firstAttemptAt, lockedUntil } });
-    }
-    return prisma.rateLimit.create({ data: { key, type: 'phone', attempts, firstAttemptAt, lockedUntil } });
-  }
-}
-
 export async function verifyAndConsumeOtp(phone: string, providedOtp: string) {
   const key = `otp:${phone}`;
   const now = new Date();
-
-  const rl = await getRateLimit(key);
-  if (rl && rl.lockedUntil && rl.lockedUntil > now) {
-    return { success: false, message: 'Too many failed attempts. Try again later.' };
-  }
 
   const otpRecord = await prisma.otp.findUnique({ where: { phone } });
   if (!otpRecord) {
@@ -96,8 +76,19 @@ export async function verifyAndConsumeOtp(phone: string, providedOtp: string) {
   }
 
   if (otpRecord.expiresAt <= now) {
-    await prisma.otp.delete({ where: { id: otpRecord.id } });
+    await prisma.otp.deleteMany({ where: { id: otpRecord.id, expiresAt: { lte: now } } });
     return { success: false, message: 'Invalid or expired OTP.' };
+  }
+
+  // Counted before the code is compared, so guesses sent at the same time
+  // cannot all be checked before the first failure is recorded.
+  const attempt = await consumeLockoutAttempt(key, 'phone', {
+    max: MAX_ATTEMPTS,
+    windowMinutes: FAILURE_MEMORY_MINUTES,
+    lockMinutes: LOCK_MINUTES,
+  });
+  if (!attempt.allowed) {
+    return { success: false, message: 'Too many failed attempts. Try again later.' };
   }
 
   const providedHash = hashOtp(String(providedOtp));
@@ -115,57 +106,18 @@ export async function verifyAndConsumeOtp(phone: string, providedOtp: string) {
   }
 
   if (!matched) {
-    const attempts = (rl?.attempts || 0) + 1;
-    const firstAttemptAt = rl?.firstAttemptAt || now;
-    let lockedUntil = rl?.lockedUntil || null;
-    if (attempts >= MAX_ATTEMPTS) {
-      lockedUntil = addMinutes(now, LOCK_MINUTES);
-    }
-    await upsertRateLimit(key, attempts, firstAttemptAt, lockedUntil);
     return { success: false, message: 'Invalid or expired OTP.' };
   }
 
-  // Success: consume OTP and clear rate limit
-  try { await prisma.otp.delete({ where: { id: otpRecord.id } }); } catch (err) {}
-  try { await prisma.rateLimit.delete({ where: { key } }); } catch (err) {}
+  // Success: consume the OTP and clear the rate limit. Only one request can
+  // delete the row, so a code sent twice at the same time works once.
+  const consumed = await prisma.otp.deleteMany({ where: { id: otpRecord.id, code: storedHash } });
+  if (consumed.count !== 1) {
+    return { success: false, message: 'Invalid or expired OTP.' };
+  }
+  await clearAttempts(key);
 
   return { success: true };
-}
-
-/**
- * Counts one attempt against `key` and reports whether it is within `max`
- * attempts per `windowMinutes`. The window starts at the first attempt and
- * resets once it has passed.
- */
-async function consumeRateLimit(key: string, type: string, max: number, windowMinutes: number): Promise<boolean> {
-  const now = new Date();
-  const rl = await prisma.rateLimit.findUnique({ where: { key } });
-
-  if (rl?.lockedUntil && rl.lockedUntil > now) return false;
-
-  const windowExpired = !rl?.firstAttemptAt || addMinutes(rl.firstAttemptAt, windowMinutes) <= now;
-  const attempts = windowExpired ? 1 : rl!.attempts + 1;
-  const firstAttemptAt = windowExpired ? now : rl!.firstAttemptAt;
-  const lockedUntil = attempts > max ? addMinutes(firstAttemptAt!, windowMinutes) : null;
-
-  await prisma.rateLimit.upsert({
-    where: { key },
-    update: { attempts, firstAttemptAt, lockedUntil },
-    create: { key, type, attempts, firstAttemptAt, lockedUntil },
-  });
-
-  return attempts <= max;
-}
-
-async function getRequestIp(): Promise<string> {
-  try {
-    const { headers } = await import('next/headers');
-    const h = await headers();
-    const forwarded = h.get('x-forwarded-for');
-    return (forwarded ? forwarded.split(',')[0] : h.get('x-real-ip') || 'unknown').trim();
-  } catch {
-    return 'unknown';
-  }
 }
 
 export async function sendOtpSms(phone: string, code: string): Promise<void> {
@@ -178,16 +130,16 @@ export async function sendOtpSms(phone: string, code: string): Promise<void> {
  * function except through the SMS provider; callers only learn whether it was sent.
  */
 export async function requestOtp(phone: string): Promise<{ success: boolean; message: string }> {
-  const ip = await getRequestIp();
-  const phoneOk = await consumeRateLimit(`otp-send:phone:${phone}`, 'phone', SEND_MAX_PER_PHONE, SEND_WINDOW_MINUTES);
-  const ipOk = await consumeRateLimit(`otp-send:ip:${ip}`, 'ip', SEND_MAX_PER_IP, SEND_WINDOW_MINUTES);
+  const ip = await getClientIp();
+  const phoneOk = await consumeWindowedLimit(`otp-send:phone:${phone}`, 'phone', SEND_MAX_PER_PHONE, SEND_WINDOW_MINUTES);
+  const ipOk = await consumeWindowedLimit(`otp-send:ip:${ip}`, 'ip', SEND_MAX_PER_IP, SEND_WINDOW_MINUTES);
   if (!phoneOk || !ipOk) {
     return { success: false, message: 'Too many verification codes requested. Please try again later.' };
   }
 
   const code = await createAndStoreOtp(phone);
   if (mockOtpCode()) {
-    console.warn(`[otp] OTP_MOCK is ON: no SMS sent to ${phone}; the fixed mock code is accepted. Turn OTP_MOCK off before going live.`);
+    console.warn(`[otp] OTP_MOCK is ON: no SMS sent to ${maskPhone(phone)}; the fixed mock code is accepted. Turn OTP_MOCK off before going live.`);
     return { success: true, message: 'An OTP has been sent.' };
   }
   try {
@@ -201,6 +153,6 @@ export async function requestOtp(phone: string): Promise<{ success: boolean; mes
 
 /** Per-IP limit on verification attempts, checked before verifyAndConsumeOtp. */
 export async function allowOtpVerifyAttempt(): Promise<boolean> {
-  const ip = await getRequestIp();
-  return consumeRateLimit(`otp-verify:ip:${ip}`, 'ip', VERIFY_MAX_PER_IP, VERIFY_WINDOW_MINUTES);
+  const ip = await getClientIp();
+  return consumeWindowedLimit(`otp-verify:ip:${ip}`, 'ip', VERIFY_MAX_PER_IP, VERIFY_WINDOW_MINUTES);
 }

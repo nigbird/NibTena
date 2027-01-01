@@ -183,18 +183,6 @@ export async function getSpecialties() {
   return specialties.map(s => s.name);
 }
 
-export async function getDoctorById(id: number) {
-    return await prisma.doctor.findUnique({
-        where: { id },
-        select: {
-            id: true, name: true, specialty: true, imageUrl: true,
-            bio: true, consultationFee: true, rating: true,
-            experience: true, contact: true, status: true,
-            mustChangePassword: true
-        }
-    });
-}
-
 const PasswordChangeSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required.'),
   newPassword: z.string().min(8, 'New password must be at least 8 characters.'),

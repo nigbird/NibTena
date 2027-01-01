@@ -34,7 +34,7 @@ export const getVerifiedUser = cache(async (): Promise<VerifiedUser | null> => {
       const admin = await prisma.superAdmin.findUnique({
         where: { id, email }, // Verify ID and Email match
       });
-      if (!admin) return null;
+      if (!admin || admin.approvalStatus !== 'approved') return null;
       return { 
         id: admin.id,
         isAdmin: true, 
@@ -210,4 +210,12 @@ export async function requireHospitalPermission(key: string, hospitalId: number)
     console.error(`[requireHospitalPermission] Error checking permission for key "${key}" and hospital ${hospitalId}:`, error);
     return false;
   }
+}
+
+/** Same check for an action that several permissions allow. */
+export async function requireAnyHospitalPermission(keys: string[], hospitalId: number): Promise<boolean> {
+  for (const key of keys) {
+    if (await requireHospitalPermission(key, hospitalId)) return true;
+  }
+  return false;
 }

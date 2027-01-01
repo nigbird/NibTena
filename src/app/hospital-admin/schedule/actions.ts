@@ -2,7 +2,7 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { requireHospitalPermission, getVerifiedUser } from '@/lib/permissions';
+import { requireAnyHospitalPermission, requireHospitalPermission, getVerifiedUser } from '@/lib/permissions';
 import { createAuditLog } from '@/lib/audit';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
@@ -18,6 +18,7 @@ function formatToAmPm(timeStr: string): string {
 }
 
 export async function getDoctorsByHospitalId(hospitalId: number) {
+    if (!(await requireAnyHospitalPermission(['Schedules:View', 'Doctors:View'], hospitalId))) return [];
     return await prisma.doctor.findMany({
         where: {
             hospitals: {
@@ -38,6 +39,7 @@ export async function getDoctorsByHospitalId(hospitalId: number) {
 }
 
 export async function getDoctorSchedules(doctorId: number, hospitalId: number) {
+    if (!(await requireAnyHospitalPermission(['Schedules:View', 'Doctors:View', 'Appointments:View'], hospitalId))) return [];
     return await prisma.doctorSchedule.findMany({
         where: {
             doctorId,
@@ -47,6 +49,7 @@ export async function getDoctorSchedules(doctorId: number, hospitalId: number) {
 }
 
 export async function getHospitalSettings(hospitalId: number) {
+    if (!(await requireAnyHospitalPermission(['Schedules:View', 'Settings:View'], hospitalId))) return null;
     return await prisma.hospital.findUnique({
         where: { id: hospitalId },
         select: {
@@ -129,6 +132,9 @@ export async function saveDoctorSchedule(
     }
 
     const { doctorId, schedules } = validatedFields.data;
+
+    const worksHere = await prisma.doctorsOnHospitals.findFirst({ where: { doctorId, hospitalId }, select: { doctorId: true } });
+    if (!worksHere) return { success: false, message: 'This doctor does not belong to your hospital.' };
 
     try {
         const [hospitalSettings, otherSchedules] = await Promise.all([
@@ -250,7 +256,7 @@ const HospitalSettingsSchema = z.object({
 });
 
 type HospitalSettingsState = {
-  errors?: z.infer<typeof HospitalSettingsSchema>['formErrors']['fieldErrors'];
+  errors?: Partial<Record<keyof z.infer<typeof HospitalSettingsSchema>, string[]>>;
   message?: string | null;
   success?: boolean;
   updatedSettings?: {
@@ -265,6 +271,11 @@ export async function updateHospitalSettings(hospitalId: number, prevState: Hosp
     if (!user) return { success: false, message: 'Unauthorized' };
     const allowed = await requireHospitalPermission('Settings:Update', hospitalId);
     if (!allowed) return { success: false, message: 'Unauthorized' };
+
+    const _csrf = formData.get('_csrf') as string | null;
+    if (!(await verifyCsrfToken(_csrf))) {
+        return { success: false, message: 'Invalid or missing CSRF token.' };
+    }
 
     const validatedFields = HospitalSettingsSchema.safeParse({
         bookingWindow: formData.get('bookingWindow'),

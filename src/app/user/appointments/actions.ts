@@ -11,6 +11,7 @@ import { createPatientSessionToken, verifyPatientSessionCookie } from '@/lib/ses
 import { getVerifiedUser } from '@/lib/permissions';
 import { isValidEthiopianMobile, legacyPhoneForm, toCanonicalPhone as normalizePhoneNumber } from '@/lib/phone';
 import { adoptLegacyPatientPhone } from '@/lib/patient-phone';
+import { maskPhone } from '@/lib/mask';
 
 export async function getMyAppointments(patientId: number) {
   if (!patientId) return [];
@@ -188,7 +189,7 @@ async function getPhoneNumberFromCookie() {
   validSessions.sort((a, b) => (b.iat || 0) - (a.iat || 0));
   const latestSession = validSessions[0];
 
-  console.log('appointments.getPhoneNumberFromCookie: phoneNumber:', latestSession.phoneNumber, 'from session iat:', latestSession.iat);
+  console.log('appointments.getPhoneNumberFromCookie: phoneNumber (masked):', maskPhone(latestSession.phoneNumber), 'from session iat:', latestSession.iat);
   return latestSession.phoneNumber;
 }
 
@@ -198,7 +199,7 @@ export async function getMyAppointmentsForMiniApp() {
   if (!phoneFromCookie) {
     return [];
   }
-  console.log('getMyAppointmentsForMiniApp: phoneFromCookie:', phoneFromCookie);
+  console.log('getMyAppointmentsForMiniApp: phoneFromCookie (masked):', maskPhone(phoneFromCookie));
   const appointments = await getMyAppointmentsByPhone(phoneFromCookie);
   if (!appointments) {
     return [];

@@ -142,7 +142,7 @@ export default function DoctorAppointmentsPage() {
                   onChange={(e) => setSearchTerm(e.target.value)}
                 />
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
                 {appointmentStatuses.map(status => (
                     <Button
                         key={status}

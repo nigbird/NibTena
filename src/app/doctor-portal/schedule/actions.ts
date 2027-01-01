@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { isBefore, parse } from 'date-fns';
-import { getHospitalSettings } from '@/app/hospital-admin/schedule/actions';
+import { getVerifiedUser } from '@/lib/permissions';
 
 export type TimeSlot = {
   startTime: string;
@@ -35,6 +35,9 @@ const DayScheduleSchema = z.object({
 });
 
 export async function getDoctorSchedulesForHospital(doctorId: number, hospitalId: number) {
+    const user = await getVerifiedUser();
+    if (!user || user.role !== 'doctor' || user.id !== doctorId) return [];
+
     return await prisma.doctorSchedule.findMany({
         where: { doctorId, hospitalId },
         select: {

@@ -1,24 +1,26 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getVerifiedUser } from '@/lib/permissions';
+import { getVerifiedUser, requireHospitalPermission } from '@/lib/permissions';
+import { getPatientFromCookie } from '@/lib/session';
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const transactionId = searchParams.get('transactionId');
-    if (!transactionId) {
-      return NextResponse.json({ error: 'Transaction ID is required' }, { status: 400 });
+    const appointmentId = searchParams.get('appointmentId');
+    if (!appointmentId) {
+      return NextResponse.json({ error: 'Appointment ID is required' }, { status: 400 });
     }
 
-    // Require authenticated session via server-side verification
-    const user = await getVerifiedUser();
-    if (!user) {
+    // Patients sign in through the Super App or by OTP, which is separate from
+    // the staff session.
+    const [patient, user] = await Promise.all([getPatientFromCookie(), getVerifiedUser()]);
+    if (!patient && !user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const appointment = await prisma.appointment.findFirst({
-      where: { transactionId },
+    const appointment = await prisma.appointment.findUnique({
+      where: { id: appointmentId },
       select: {
         id: true,
         status: true,
@@ -32,18 +34,16 @@ export async function GET(request: NextRequest) {
     });
 
     if (!appointment) {
-      // Not found yet — return pending-payment to keep existing behaviour
-      return NextResponse.json({ status: 'pending-payment' }, { status: 200 });
+      return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
 
-    const userIdNum = user.id;
+    // Ids are only comparable within one kind of account, and a hospital admin
+    // is an admin of their own hospital only.
+    const isPatient = patient?.id === appointment.patientId;
+    const isDoctor = user?.role === 'doctor' && user.id === appointment.doctorId;
+    const isStaff = !!user && (await requireHospitalPermission('Appointments:View', appointment.hospitalId));
 
-    const isAdmin = user.isAdmin === true;
-    const isHospitalScopedAdmin = user.role === 'hospital' && user.hospitalId && user.hospitalId === appointment.hospitalId;
-    const isDoctor = user.role === 'doctor' && userIdNum === appointment.doctorId;
-    const isPatient = userIdNum === appointment.patientId;
-
-    if (!(isAdmin || isHospitalScopedAdmin || isDoctor || isPatient)) {
+    if (!(isPatient || isDoctor || isStaff)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

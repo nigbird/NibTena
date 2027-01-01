@@ -5,20 +5,11 @@ import { z } from 'zod';
 // and any other fields NextAuth might add, while strictly validating our critical custom claims.
 export const tokenSchema = z.object({
   // Critical identity fields
-  id: z.union([z.string(), z.number()], {
-    required_error: "Token is missing 'id'",
-    invalid_type_error: "Token 'id' must be a string or number"
-  }),
-  role: z.string({
-    required_error: "Token is missing 'role'",
-    invalid_type_error: "Token 'role' must be a string"
-  }).min(1, "Token 'role' cannot be empty"),
+  id: z.union([z.string(), z.number()], { error: "Token 'id' must be a string or number" }),
+  role: z.string({ error: "Token 'role' must be a string" }).min(1, "Token 'role' cannot be empty"),
   
   // Critical security fields
-  tokenVersion: z.number({
-    required_error: "Token is missing 'tokenVersion'",
-    invalid_type_error: "Token 'tokenVersion' must be a number"
-  }).nonnegative().default(0),
+  tokenVersion: z.number({ error: "Token 'tokenVersion' must be a number" }).nonnegative().default(0),
 
   // Session concurrency control (server-side validated)
   sessionId: z.string().min(8).optional().nullable(),
@@ -52,7 +43,7 @@ export function validateTokenStructure(token: any): ValidToken | null {
   const result = tokenSchema.safeParse(token);
 
   if (!result.success) {
-    console.error('[TokenValidation] Invalid token structure:', result.error.format());
+    console.error('[TokenValidation] Invalid token structure:', z.flattenError(result.error).fieldErrors);
     return null;
   }
 

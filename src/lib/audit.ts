@@ -1,5 +1,6 @@
 import { prisma } from './prisma';
 import { headers } from 'next/headers';
+import { clientIpFromForwardedFor } from '@/lib/client-ip';
 
 export interface AuditLogParams {
   actorId: string | number;
@@ -35,8 +36,7 @@ export async function createAuditLog(params: AuditLogParams) {
       try {
         const headersList = await headers();
         if (!ipAddress) {
-          const forwarded = headersList.get('x-forwarded-for');
-          ipAddress = forwarded ? forwarded.split(',')[0] : '127.0.0.1';
+          ipAddress = clientIpFromForwardedFor(headersList.get('x-forwarded-for'));
         }
         if (!userAgent) {
           userAgent = headersList.get('user-agent') || 'unknown';

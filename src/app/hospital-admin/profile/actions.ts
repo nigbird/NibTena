@@ -10,6 +10,26 @@ import { signOut } from '@/../../auth';
 import { getVerifiedUser, VerifiedUser } from '@/lib/permissions';
 import { verifyCsrfToken } from '@/lib/csrf';
 import { incrementTokenVersionForRole } from '@/lib/auth-token-version';
+import { createAuditLog } from '@/lib/audit';
+
+// These actions are for the hospital account and its staff. The id is not
+// enough to tell them apart from a doctor or super admin with the same number.
+function isOwnHospitalAccount(user: VerifiedUser | null, userId: number): user is VerifiedUser {
+  return !!user && user.id === userId && (user.entityType === 'hospital' || user.entityType === 'user');
+}
+
+// After a password change: sign out everywhere, including this browser, and record it.
+async function finishPasswordChange(user: VerifiedUser): Promise<void> {
+  const isStaff = user.entityType === 'user';
+  await incrementTokenVersionForRole('hospital', user.id, isStaff);
+  await createAuditLog({
+    actorId: user.id,
+    actorType: isStaff ? 'User' : 'HospitalAdmin',
+    action: 'UPDATE_OWN_PASSWORD',
+    targetId: user.id,
+    targetType: isStaff ? 'User' : 'Hospital',
+  });
+}
 
 const UserProfileSchema = z.object({
   name: z.string().min(2, { message: 'Full name must be at least 2 characters.' }),
@@ -124,7 +144,7 @@ export async function updateHospitalUserPasswordFirstLogin(
   formData: FormData
 ): Promise<PasswordChangeState> {
   const user = await getVerifiedUser();
-  if (!user || user.id !== userId) {
+  if (!isOwnHospitalAccount(user, userId)) {
     return { success: false, message: 'Unauthorized' };
   }
 
@@ -189,6 +209,8 @@ export async function updateHospitalUserPasswordFirstLogin(
         });
     }
 
+    await finishPasswordChange(user);
+
     // Sign out is handled on the client after success
     return { success: true, message: 'Password updated successfully. You will be logged out shortly.' };
 
@@ -217,7 +239,7 @@ async function getHashedPasswordForUser(user: VerifiedUser) {
 
 export async function updateUserPassword(userId: number, prevState: PasswordChangeState, formData: FormData): Promise<PasswordChangeState> {
     const user = await getVerifiedUser();
-    if (!user || user.id !== userId) {
+    if (!isOwnHospitalAccount(user, userId)) {
         return { success: false, message: 'Unauthorized.' };
     }
   const _csrf = formData.get('_csrf') as string | null;
@@ -270,6 +292,8 @@ export async function updateUserPassword(userId: number, prevState: PasswordChan
                 },
             });
         }
+
+        await finishPasswordChange(user);
 
         // Sign out is handled on the client after success
         return { success: true, message: 'Password updated successfully. You will be logged out shortly.' };

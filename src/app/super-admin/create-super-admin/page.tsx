@@ -2,12 +2,13 @@
 
 import { useEffect, useTransition, useState, useActionState, useRef } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Loader2, Plus, Edit, Trash2, MoreHorizontal, Eye, EyeOff } from 'lucide-react';
-import { createSuperAdmin, getSuperAdmins, updateSuperAdmin, deleteSuperAdmin } from './actions';
+import { CheckCircle, Loader2, Plus, Edit, Trash2, MoreHorizontal, Eye, EyeOff } from 'lucide-react';
+import { approveSuperAdmin, createSuperAdmin, getSuperAdmins, updateSuperAdmin, deleteSuperAdmin } from './actions';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -58,7 +59,8 @@ function SuperAdminForm({
   const csrfToken = useCsrfToken();
   
   const currentUserId = session?.user?.id ? Number(session.user.id) : null;
-  const canEditPassword = !isEditing || (adminToEdit && currentUserId === adminToEdit.id);
+  const isOwnAccount = !!adminToEdit && currentUserId === adminToEdit.id;
+  const canEditEmail = !isEditing || isOwnAccount;
 
   useEffect(() => {
     if (isOpen) {
@@ -113,29 +115,27 @@ function SuperAdminForm({
           </div>
           <div className="space-y-2">
             <Label htmlFor="email">Email</Label>
-            <Input id="email" type="email" value={formState.email} onChange={(e) => setFormState({ ...formState, email: e.target.value })} required />
+            <Input id="email" type="email" value={formState.email} onChange={(e) => setFormState({ ...formState, email: e.target.value })} required disabled={!canEditEmail} />
+            {!canEditEmail && <p className="text-xs text-muted-foreground">Only the account owner can change this, on their profile page.</p>}
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="password">Password</Label>
-            <div className="relative">
-              <Input
-                id="password"
-                type={showPassword ? 'text' : 'password'}
-                value={formState.password}
-                onChange={(e) => setFormState({ ...formState, password: e.target.value })}
-                placeholder={
-                  !canEditPassword 
-                    ? 'Only the owner can change this password' 
-                    : (isEditing ? 'Leave blank to keep unchanged' : 'Required')
-                }
-                required={!isEditing}
-                disabled={!canEditPassword}
-              />
-              <Button type="button" variant="ghost" size="icon" className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7" onClick={() => setShowPassword(!showPassword)}>
-                  {showPassword ? <EyeOff /> : <Eye />}
-              </Button>
+          {!isEditing && (
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <div className="relative">
+                <Input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={formState.password}
+                  onChange={(e) => setFormState({ ...formState, password: e.target.value })}
+                  placeholder="Required"
+                  required
+                />
+                <Button type="button" variant="ghost" size="icon" className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7" onClick={() => setShowPassword(!showPassword)}>
+                    {showPassword ? <EyeOff /> : <Eye />}
+                </Button>
+              </div>
             </div>
-          </div>
+          )}
           <div className="space-y-2">
             <Label>Role</Label>
             <Select value={formState.role} onValueChange={(val: 'maker' | 'checker' | 'both') => setFormState({ ...formState, role: val })}>
@@ -203,6 +203,16 @@ export default function SuperAdminManagementPage() {
     setIsAlertOpen(true);
   };
 
+  const handleApprove = async (admin: SuperAdminRow) => {
+    const result = await approveSuperAdmin(admin.id);
+    if (result.success) {
+      toast({ title: 'Success', description: result.message });
+      fetchAdmins();
+    } else {
+      toast({ variant: 'destructive', title: 'Error', description: result.message });
+    }
+  };
+
   const confirmDelete = async () => {
     if (!adminToDelete) return;
     const result = await deleteSuperAdmin(adminToDelete.id);
@@ -266,7 +276,10 @@ export default function SuperAdminManagementPage() {
               ) : (
                 admins.map((admin) => (
                   <TableRow key={admin.id}>
-                    <TableCell className="font-medium">{admin.name}</TableCell>
+                    <TableCell className="font-medium">
+                      {admin.name}
+                      {admin.approvalStatus === 'pending' && <Badge variant="secondary" className="ml-2">Waiting for approval</Badge>}
+                    </TableCell>
                     <TableCell>{admin.email}</TableCell>
                     <TableCell className="capitalize">{admin.role}</TableCell>
                     <TableCell>{new Date(admin.createdAt).toLocaleDateString()}</TableCell>
@@ -278,6 +291,11 @@ export default function SuperAdminManagementPage() {
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent>
+                          {admin.approvalStatus === 'pending' && admin.createdById !== Number(session?.user?.id) && (
+                            <DropdownMenuItem onClick={() => handleApprove(admin)}>
+                              <CheckCircle className="mr-2 h-4 w-4" /> Approve
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuItem onClick={() => handleEdit(admin)}>
                             <Edit className="mr-2 h-4 w-4" /> Edit
                           </DropdownMenuItem>

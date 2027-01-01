@@ -61,6 +61,9 @@ export async function updateAppointment(
       if (!data.appointmentDate || !data.appointmentSlot) {
         throw new Error('New date and time slot are required for rescheduling.');
       }
+      if (appointment.status !== 'confirmed' && appointment.status !== 'rescheduled') {
+        throw new Error(`Cannot reschedule an appointment with status: ${appointment.status}.`);
+      }
       
       const availableWindows = await getAvailableTimeWindows(
         appointment.doctorId,

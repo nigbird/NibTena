@@ -7,12 +7,13 @@ import { PrismaClient } from '@prisma/client';
 // Omitted unless a query opts in with `omit: { field: false }`. Many queries
 // return whole rows straight to client components, so these would otherwise
 // be serialized to the browser: the Yagout secrets (encrypted, but still
-// secrets) and the stored gateway request/response blobs.
+// secrets), the stored gateway request/response blobs, and the Super App
+// transaction id, which stays between this server and the bank.
 const createPrismaClient = () =>
   new PrismaClient({
     omit: {
       hospital: { yagoutSecretKey: true, yagoutWebhookSecret: true, yagoutEncryptionKey: true },
-      appointment: { paymentRequest: true, paymentRaw: true },
+      appointment: { paymentRequest: true, paymentRaw: true, transactionId: true },
     },
   });
 

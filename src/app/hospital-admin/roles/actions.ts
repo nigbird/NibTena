@@ -4,14 +4,14 @@
 
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requirePermission, requireHospitalPermission, getVerifiedUser } from '@/lib/permissions';
+import { requireHospitalPermission, getVerifiedUser, type VerifiedUser } from '@/lib/permissions';
 import { revalidatePath } from 'next/cache';
 import { incrementTokenVersionForRole } from '@/lib/auth-token-version';
 import bcrypt from 'bcryptjs';
 import { validatePasswordAsync } from '@/lib/password-policy';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import { sendWelcomeEmail, sendSetPasswordEmail } from '@/lib/email-actions';
+import { sendWelcomeEmail, sendSetPasswordEmail } from '@/lib/mailer';
 import { createAuditLog } from '@/lib/audit';
 import { verifyCsrfToken } from '@/lib/csrf';
 
@@ -39,6 +39,29 @@ const CreateUserSchema = z.object({
 const UpdateUserSchema = CreateUserSchema.extend({
     id: z.coerce.number(),
 });
+
+// What a role allows, as needed by canManageRole
+const ROLE_ACCESS = { isAdmin: true, permissions: { select: { permission: { select: { key: true } } } } } as const;
+type RoleAccess = { isAdmin: boolean; permissions: { permission: { key: string } }[] };
+
+/**
+ * Whether `actor` may change or remove this role, or someone who has it. Staff
+ * who are not admins may only touch roles that allow no more than their own;
+ * otherwise a permission such as Users:Update would be enough to take over an
+ * admin's account.
+ */
+function canManageRole(actor: VerifiedUser, role: RoleAccess | null | undefined): boolean {
+  if (actor.isAdmin || !role) return true;
+  return !role.isAdmin && role.permissions.every(rp => actor.permissions.includes(rp.permission.key));
+}
+
+const ABOVE_OWN_ACCESS = 'Unauthorized: this has more access than your own account. Please ask a hospital admin.';
+
+// The id alone is not enough: hospital accounts and super admins have ids in
+// other tables that can be the same number.
+function isOwnStaffAccount(actor: VerifiedUser, userId: number): boolean {
+  return actor.entityType === 'user' && actor.id === userId;
+}
 
 export async function getAllPermissions() {
   const user = await getVerifiedUser();
@@ -70,7 +93,10 @@ export async function getRoleById(roleId: number) {
 
   const role = await prisma.role.findUnique({
     where: { id: roleId },
-    include: { permissions: { include: { permission: true } }, users: true },
+    include: {
+      permissions: { include: { permission: true } },
+      users: { select: { id: true, name: true, email: true } },
+    },
   });
 
   if (role) {
@@ -164,9 +190,10 @@ export async function updateRole(formData: FormData) {
   const raw = Object.fromEntries(formData.entries());
   const roleId = Number(raw.id);
   // require permission in the hospital the role belongs to (lookup role)
-  const roleRec = await prisma.role.findUnique({ where: { id: roleId }, select: { hospitalId: true } });
+  const roleRec = await prisma.role.findUnique({ where: { id: roleId }, select: { hospitalId: true, ...ROLE_ACCESS } });
   const allowed = roleRec ? await requireHospitalPermission('Roles:Update', roleRec.hospitalId) : false;
   if (!allowed) return { success: false, message: 'Unauthorized' };
+  if (!canManageRole(user, roleRec)) return { success: false, message: ABOVE_OWN_ACCESS };
 
   const _csrf = formData.get('_csrf') as string | null;
   if (!(await verifyCsrfToken(_csrf))) {
@@ -241,9 +268,10 @@ export async function deleteRole(roleId: number) {
   const user = await getVerifiedUser();
   if (!user) return { success: false, message: 'Unauthorized' };
 
-  const roleRec = await prisma.role.findUnique({ where: { id: roleId }, select: { hospitalId: true } });
+  const roleRec = await prisma.role.findUnique({ where: { id: roleId }, select: { hospitalId: true, ...ROLE_ACCESS } });
   const allowed = roleRec ? await requireHospitalPermission('Roles:Delete', roleRec.hospitalId) : false;
   if (!allowed) return { success: false, message: 'Unauthorized' };
+  if (!canManageRole(user, roleRec)) return { success: false, message: ABOVE_OWN_ACCESS };
   
   try {
     await prisma.user.updateMany({ where: { roleId }, data: { roleId: null } });
@@ -318,7 +346,7 @@ export async function createUser(hospitalId: number, formData: FormData) {
   const parsed = CreateUserSchema.safeParse(raw);
 
   if (!parsed.success) {
-    return { success: false, message: parsed.error.flatten().fieldErrors.toString() };
+    return { success: false, message: parsed.error.issues.map(i => i.message).join(' ') };
   }
 
   const { name, email, password, phone, roleId } = parsed.data;
@@ -393,7 +421,7 @@ export async function createUser(hospitalId: number, formData: FormData) {
       });
       
       revalidatePath('/hospital-admin/roles');
-      return { success: true, user: userRec };
+      return { success: true };
 
     } else {
         // If no password, create user with a temporary password to satisfy DB constraints
@@ -407,7 +435,7 @@ export async function createUser(hospitalId: number, formData: FormData) {
             const secret = process.env.AUTH_SECRET;
             if (!secret) throw new Error('AUTH_SECRET is not set.');
             
-            const token = jwt.sign({ userId: userRec.id, userType: 'user', email: userRec.email }, secret, { expiresIn: '1h' });
+            const token = jwt.sign({ userId: userRec.id, userType: 'user', email: userRec.email }, secret, { expiresIn: '1h', jwtid: crypto.randomUUID() });
             try {
               const { createResetTokenRecord } = await import('@/lib/reset-token');
               await createResetTokenRecord(token, userRec.id, 'user', 60 * 60);
@@ -438,7 +466,7 @@ export async function createUser(hospitalId: number, formData: FormData) {
         });
         
         revalidatePath('/hospital-admin/roles');
-        return { success: true, user: userRec };
+        return { success: true };
     }
 
   } catch (error) {
@@ -455,14 +483,15 @@ export async function updateUser(userId: number, formData: FormData) {
   if (!user) return { success: false, message: 'Unauthorized' };
 
   // Security Fix: Prevent users from updating their own account (self-escalation)
-  if (user.id === userId) {
+  if (isOwnStaffAccount(user, userId)) {
     return { success: false, message: 'Unauthorized: You cannot update your own account roles or permissions.' };
   }
 
   // Ensure user belongs to same hospital
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: { hospitalId: true } });
-  const allowed = target ? await requireHospitalPermission('Users:Update', target.hospitalId) : false;
-  if (!allowed) return { success: false, message: 'Unauthorized' };
+  const target = await prisma.user.findUnique({ where: { id: userId }, select: { hospitalId: true, role: { select: ROLE_ACCESS } } });
+  const allowed = target?.hospitalId ? await requireHospitalPermission('Users:Update', target.hospitalId) : false;
+  if (!target || !allowed) return { success: false, message: 'Unauthorized' };
+  if (!canManageRole(user, target.role)) return { success: false, message: ABOVE_OWN_ACCESS };
 
   const _csrf = formData.get('_csrf') as string | null;
   if (!(await verifyCsrfToken(_csrf))) {
@@ -555,9 +584,14 @@ export async function deleteUser(userId: number) {
   const user = await getVerifiedUser();
   if (!user) return { success: false, message: 'Unauthorized' };
 
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: { hospitalId: true } });
-  const allowed = target ? await requireHospitalPermission('Users:Delete', target.hospitalId) : false;
-  if (!allowed) return { success: false, message: 'Unauthorized' };
+  if (isOwnStaffAccount(user, userId)) {
+    return { success: false, message: 'You cannot delete your own account.' };
+  }
+
+  const target = await prisma.user.findUnique({ where: { id: userId }, select: { hospitalId: true, role: { select: ROLE_ACCESS } } });
+  const allowed = target?.hospitalId ? await requireHospitalPermission('Users:Delete', target.hospitalId) : false;
+  if (!target || !allowed) return { success: false, message: 'Unauthorized' };
+  if (!canManageRole(user, target.role)) return { success: false, message: ABOVE_OWN_ACCESS };
 
   try {
     await prisma.user.delete({ where: { id: userId } });

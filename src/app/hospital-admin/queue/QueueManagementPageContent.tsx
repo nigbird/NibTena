@@ -194,10 +194,10 @@ export default function QueueManagementPageContent({ hospitalId }: { hospitalId:
                           return (
                             <div key={item.id} className="flex items-center p-4 gap-4">
                                 <div className="font-bold text-lg text-muted-foreground w-8 text-center">{index + 1}</div>
-                                <div className={`h-12 w-12 rounded-full flex items-center justify-center text-white ${config.color}`}>
+                                <div className={`hidden h-12 w-12 shrink-0 rounded-full sm:flex items-center justify-center text-white ${config.color}`}>
                                     <Icon className="h-6 w-6" />
                                 </div>
-                                <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+                                <div className="min-w-0 flex-1 grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
                                     <div className="col-span-1 md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
                                         <div className="bg-green-100/50 dark:bg-green-900/20 p-2 rounded-lg flex items-center gap-2 border border-green-500/20">
                                             <User className="h-5 w-5 text-green-700 dark:text-green-500 flex-shrink-0" />
@@ -215,8 +215,8 @@ export default function QueueManagementPageContent({ hospitalId }: { hospitalId:
                                         </div>
                                     </div>
                                     
-                                    <div className="flex items-center justify-between md:justify-end gap-4">
-                                        <Badge variant={item.queueStatus === 'Waiting' ? 'default' : 'secondary'} className="capitalize">{item.queueStatus}</Badge>
+                                    <div className="flex flex-wrap items-center justify-between md:justify-end gap-x-4 gap-y-2">
+                                        <Badge variant={item.queueStatus === 'Waiting' ? 'default' : 'secondary'} className="whitespace-nowrap capitalize">{item.queueStatus}</Badge>
                                         {config.nextAction ? (
                                             <Button
                                                 variant="accent"

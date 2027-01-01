@@ -12,7 +12,7 @@ import { validatePasswordAsync } from '@/lib/password-policy';
 import { verifyCsrfToken } from '@/lib/csrf';
 import { isSafeUploadUrl } from '@/lib/image-upload';
 import crypto from 'crypto';
-import { sendWelcomeEmail, sendSetPasswordEmail } from '@/lib/email-actions';
+import { sendWelcomeEmail, sendSetPasswordEmail } from '@/lib/mailer';
 import jwt from 'jsonwebtoken';
 
 const DoctorFormSchema = z.object({
@@ -40,6 +40,16 @@ export type DoctorFormState = {
   message?: string | null;
   success?: boolean;
 };
+
+// A doctor can work at more than one hospital. Changes that affect all of them
+// need the permission at each, or one hospital could switch off or delete a
+// doctor together with another hospital's appointments.
+async function mayChangeDoctor(permission: string, hospitals: { hospitalId: number }[]): Promise<boolean> {
+  for (const { hospitalId } of hospitals) {
+    if (!(await requireHospitalPermission(permission, hospitalId))) return false;
+  }
+  return hospitals.length > 0;
+}
 
 export async function saveDoctor(
   hospitalId: number, 
@@ -93,12 +103,21 @@ export async function saveDoctor(
     
     if (doctorId) {
       // Prevent IDOR: the doctor being edited must belong to this hospital.
-      const link = await prisma.doctorsOnHospitals.findFirst({ where: { doctorId, hospitalId }, select: { doctorId: true } });
-      if (!link) {
+      const current = await prisma.doctor.findFirst({
+        where: { id: doctorId, hospitals: { some: { hospitalId } } },
+        select: { contact: true, hospitals: { select: { hospitalId: true } } },
+      });
+      if (!current) {
         return { message: 'Unauthorized: this doctor does not belong to your hospital.', success: false };
+      }
+      // The contact email is the doctor's login, which they use for every hospital they work at.
+      const emailChanged = current.contact !== dataToUpdate.contact;
+      if (emailChanged && !(await mayChangeDoctor('Doctors:Update', current.hospitals))) {
+        return { message: 'This doctor also works at another hospital, so only the doctor can change this email.', success: false };
       }
 
       await prisma.doctor.update({ where: { id: doctorId }, data: dataToUpdate });
+      if (emailChanged) await incrementTokenVersionForRole('doctor', doctorId);
 
       await createAuditLog({
         actorId: user.id,
@@ -157,7 +176,7 @@ export async function saveDoctor(
         const secret = process.env.AUTH_SECRET;
         if (!secret) throw new Error('AUTH_SECRET is not set.');
         
-        const token = jwt.sign({ userId: newDoctor.id, userType: 'doctor', email: newDoctor.contact }, secret, { expiresIn: '1h' });
+        const token = jwt.sign({ userId: newDoctor.id, userType: 'doctor', email: newDoctor.contact }, secret, { expiresIn: '1h', jwtid: crypto.randomUUID() });
         try {
           const { createResetTokenRecord } = await import('@/lib/reset-token');
           await createResetTokenRecord(token, newDoctor.id, 'doctor', 60 * 60);
@@ -183,7 +202,7 @@ export async function saveDoctor(
     if ((error as any)?.code === 'P2002') {
       return { message: `A doctor with this contact email already exists.`, success: false };
     }
-    return { message: `Database Error: Failed to save doctor. ${(error as any)?.message ?? ''}`, success: false };
+    return { message: 'Database Error: Failed to save doctor.', success: false };
   }
 }
 
@@ -195,7 +214,8 @@ export async function updateDoctorStatus(doctorId: number, status: 'active' | 'i
     if (!hospitalId) return { success: false, message: 'Not found.' };
     const user = await getVerifiedUser();
     if (!user) return { success: false, message: 'Unauthorized' };
-    const allowed = await requireHospitalPermission('Doctors:Update', hospitalId);
+    if (status !== 'active' && status !== 'inactive') return { success: false, message: 'Invalid status.' };
+    const allowed = await mayChangeDoctor('Doctors:Update', doc.hospitals);
     if (!allowed) return { success: false, message: 'Unauthorized' };
 
     await prisma.doctor.update({ where: { id: doctorId }, data: { status } });
@@ -241,10 +261,11 @@ export async function resendDoctorActivationLink(doctorId: number): Promise<{ su
   if (!secret) return { success: false, message: 'Server configuration error.' };
 
   try {
-    const token = jwt.sign({ userId: doctorId, userType: 'doctor', email: doc.contact }, secret, { expiresIn: '1h' });
+    const token = jwt.sign({ userId: doctorId, userType: 'doctor', email: doc.contact }, secret, { expiresIn: '1h', jwtid: crypto.randomUUID() });
     const { createResetTokenRecord } = await import('@/lib/reset-token');
     await createResetTokenRecord(token, doctorId, 'doctor', 60 * 60);
-    const result = await sendSetPasswordEmail(doc.contact, token, hospitalId);
+    // Same rule as for password resets: not through one hospital's mail server if the doctor works at others too.
+    const result = await sendSetPasswordEmail(doc.contact, token, doc.hospitals.length === 1 ? hospitalId : undefined);
     if (!result.success) {
       console.error('[resendDoctorActivationLink] Set password email failed:', result.error);
       return { success: false, message: 'Email could not be sent. Please check the email configuration and try again.' };
@@ -275,7 +296,7 @@ export async function deleteDoctor(doctorId: number): Promise<{ success: boolean
     const user = await getVerifiedUser();
     if (!user) return { success: false, message: 'Unauthorized' };
     
-    const allowed = await requireHospitalPermission('Doctors:Delete', hospitalId);
+    const allowed = await mayChangeDoctor('Doctors:Delete', doc.hospitals);
     if (!allowed) return { success: false, message: 'Unauthorized' };
 
     await prisma.$transaction(async (tx) => {
@@ -334,7 +355,7 @@ export async function getDoctors(hospitalId: number, page: number, limit: number
 export async function getDoctorsCount(hospitalId: number, query: string) {
   const user = await getVerifiedUser();
   if (!user) return 0;
-  const allowed = await requireHospitalPermission('Users:View', hospitalId);
+  const allowed = await requireHospitalPermission('Doctors:View', hospitalId);
   if (!allowed) return 0;
 
   const where = {

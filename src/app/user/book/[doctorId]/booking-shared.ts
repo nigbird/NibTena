@@ -17,7 +17,7 @@ export const PatientInfoSchema = z.object({
   fullName: z.string().min(2, { message: 'Full name must be at least 2 characters.' }),
   phone: z.string().min(9, { message: 'Please enter a valid phone number.' }),
   age: z.coerce.number().gt(0, { message: 'Please enter a valid age.' }),
-  gender: z.enum(['male', 'female'], { errorMap: () => ({ message: 'Please select a gender.' }) }),
+  gender: z.enum(['male', 'female'], { error: 'Please select a gender.' }),
 });
 
 export const AppointmentFormSchema = PatientInfoSchema.extend({

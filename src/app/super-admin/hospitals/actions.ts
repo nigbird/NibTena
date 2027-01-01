@@ -10,7 +10,7 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { verifyCsrfToken } from '@/lib/csrf';
 import { isSafeUploadUrl } from '@/lib/image-upload';
-import { sendWelcomeEmail, sendSetPasswordEmail } from '@/lib/email-actions';
+import { sendWelcomeEmail, sendSetPasswordEmail } from '@/lib/mailer';
 import { Prisma } from '@prisma/client';
 import { createAuditLog } from '@/lib/audit';
 import { getVerifiedUser } from '@/lib/permissions';
@@ -240,7 +240,7 @@ export async function saveHospital(
         
         const secret = process.env.AUTH_SECRET;
         if (!secret) throw new Error('AUTH_SECRET is not set.');
-        const token = jwt.sign({ userId: created.id, userType: 'hospital', email: created.contactEmail }, secret, { expiresIn: '1h' });
+        const token = jwt.sign({ userId: created.id, userType: 'hospital', email: created.contactEmail }, secret, { expiresIn: '1h', jwtid: crypto.randomUUID() });
         // store hashed one-time token
         try {
           const { createResetTokenRecord } = await import('@/lib/reset-token');
@@ -497,7 +497,7 @@ export async function resendActivationLink(hospitalId: number) {
   if (!secret) return { success: false, message: 'Server configuration error.' };
 
   try {
-    const token = jwt.sign({ userId: hospitalId, userType: 'hospital', email: hosp.contactEmail }, secret, { expiresIn: '1h' });
+    const token = jwt.sign({ userId: hospitalId, userType: 'hospital', email: hosp.contactEmail }, secret, { expiresIn: '1h', jwtid: crypto.randomUUID() });
     const { createResetTokenRecord } = await import('@/lib/reset-token');
     await createResetTokenRecord(token, hospitalId, 'hospital', 60 * 60);
     const result = await sendSetPasswordEmail(hosp.contactEmail, token);
@@ -615,7 +615,7 @@ export async function reviewHospital(hospitalId: number, decision: 'approved' | 
       if (hosp?.contactEmail) {
         const secret = process.env.AUTH_SECRET;
         if (secret) {
-          const token = jwt.sign({ userId: hospitalId, userType: 'hospital', email: hosp.contactEmail }, secret, { expiresIn: '1h' });
+          const token = jwt.sign({ userId: hospitalId, userType: 'hospital', email: hosp.contactEmail }, secret, { expiresIn: '1h', jwtid: crypto.randomUUID() });
           // Persist hashed token for single-use verification (same as hospital creation flow)
           try {
             const { createResetTokenRecord } = await import('@/lib/reset-token');

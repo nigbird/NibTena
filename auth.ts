@@ -8,13 +8,13 @@ import bcrypt from 'bcryptjs';
 import ensureTokenVersionValid from '@/lib/auth-token-version';
 import { setActiveSessionIdForRole } from '@/lib/auth-token-version';
 import { validateTokenStructure } from '@/lib/token-validation';
+import { clientIpFromForwardedFor } from '@/lib/client-ip';
+import { maskEmail } from '@/lib/mask';
+import { clearAttempts, consumeLockoutAttempt, refundAttempt } from '@/lib/rate-limit';
 
-// Rate limit configuration
-const MAX_ATTEMPTS = 5; // max failed attempts before lockout
-const WINDOW_MS = 15 * 60 * 1000; // rolling window for attempts (15 minutes)
-const LOCKOUT_MS = 15 * 60 * 1000; // lockout duration after exceeding attempts (30 minutes)
-
-// Database-backed rate limiting (Prisma RateLimit model)
+// Rate limits on failed logins, counted in the RateLimit table (15-minute
+// window, then a 15-minute lockout)
+const LOGIN_WINDOW = { windowMinutes: 15, lockMinutes: 15 };
 const EMAIL_MAX_ATTEMPTS = 5;
 const IP_MAX_ATTEMPTS = 20;
 
@@ -26,54 +26,20 @@ function getIpKey(ip: string) {
   return `ip:${ip}`;
 }
 
-async function isLocked(key: string): Promise<{ locked: boolean; until?: number }> {
-  try {
-    const rec = await prisma.rateLimit.findUnique({ where: { key } });
-    if (!rec) return { locked: false };
-    if (rec.lockedUntil && rec.lockedUntil.getTime() > Date.now()) return { locked: true, until: rec.lockedUntil.getTime() };
-    return { locked: false };
-  } catch (e) {
-    console.error('[auth] isLocked check failed', e);
-    return { locked: false };
-  }
+function lockoutError(kind: 'ip' | 'account', lockedUntil: Date | null): Error {
+  const minutesLeft = Math.ceil(((lockedUntil?.getTime() ?? 0) - Date.now()) / 60000);
+  const timeText = minutesLeft <= 0 ? 'less than a minute' : `${minutesLeft} minute${minutesLeft === 1 ? '' : 's'}`;
+  return new Error(kind === 'ip'
+    ? `Too many failed login attempts from your IP. Try again in ${timeText}.`
+    : `Too many failed login attempts for this account. Try again in ${timeText}.`);
 }
 
-async function recordFailedAttempt(key: string, type: 'email' | 'ip') {
-  try {
-    const now = new Date();
-    const rec = await prisma.rateLimit.findUnique({ where: { key } });
-    const maxAttempts = type === 'email' ? EMAIL_MAX_ATTEMPTS : IP_MAX_ATTEMPTS;
-
-    if (!rec) {
-      await prisma.rateLimit.create({ data: { key, type, attempts: 1, firstAttemptAt: now } });
-      return;
-    }
-
-    // If window expired, reset
-    if (rec.firstAttemptAt && now.getTime() - rec.firstAttemptAt.getTime() > WINDOW_MS) {
-      await prisma.rateLimit.update({ where: { key }, data: { attempts: 1, firstAttemptAt: now, lockedUntil: null } });
-      return;
-    }
-
-    const attempts = rec.attempts + 1;
-    if (attempts >= maxAttempts) {
-      const lockedUntil = new Date(now.getTime() + LOCKOUT_MS);
-      await prisma.rateLimit.update({ where: { key }, data: { attempts: attempts, lockedUntil, firstAttemptAt: rec.firstAttemptAt ?? now } });
-      return;
-    }
-
-    await prisma.rateLimit.update({ where: { key }, data: { attempts } });
-  } catch (e) {
-    console.error('[auth] recordFailedAttempt failed', e);
-  }
-}
-
-async function resetAttempts(key: string) {
-  try {
-    await prisma.rateLimit.deleteMany({ where: { key } });
-  } catch (e) {
-    console.error('[auth] resetAttempts failed', e);
-  }
+// Compared against when there is no such account, so that a wrong email takes
+// as long to refuse as a wrong password.
+let unknownAccountHash: Promise<string> | undefined;
+function getUnknownAccountHash() {
+  unknownAccountHash ??= bcrypt.hash(globalThis.crypto.randomUUID(), 10);
+  return unknownAccountHash;
 }
 
 type JwtCallbackArgs = { token: Record<string, any>; user?: Record<string, any> | null };
@@ -116,42 +82,27 @@ const authOptions = {
           const { email, password, role } = parsedCredentials.data;
           const identKey = getKeyForIdentifier(role, email);
 
-          // Resolve IP for device-level rate limiting
-          let ip = 'unknown';
-          try {
-            const hdr = (req && req.headers) ? req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded'] : undefined;
-            if (hdr && typeof hdr === 'string') {
-              ip = hdr.split(',')[0].trim();
-            } else if (req && (req as any).socket && ((req as any).socket.remoteAddress)) {
-              ip = String((req as any).socket.remoteAddress);
-            }
-          } catch (e) {
-            // ignore
-          }
+          const ip = clientIpFromForwardedFor(req?.headers?.['x-forwarded-for']);
           const ipKey = getIpKey(ip);
 
-          // Check locks for both email and IP
-          const lockedEmail = await isLocked(identKey);
-          const lockedIp = await isLocked(ipKey);
-          if (lockedEmail.locked || lockedIp.locked) {
-            // Prefer IP lock message when both are locked; compute remaining minutes instead
-            const lockedUntil = (lockedIp.locked ? lockedIp.until : lockedEmail.until) || Date.now();
-            const msLeft = lockedUntil - Date.now();
-            const minutesLeft = Math.ceil(msLeft / 60000);
-            const timeText = minutesLeft <= 0 ? 'less than a minute' : `${minutesLeft} minute${minutesLeft === 1 ? '' : 's'}`;
-
-            let msg: string;
-            if (lockedIp.locked) {
-              msg = `Too many failed login attempts from your IP. Try again in ${timeText}.`;
-              console.warn(`[auth] ip lockout for ip ${ip}: ${timeText}`);
-            } else {
-              msg = `Too many failed login attempts for this account. Try again in ${timeText}.`;
-              console.warn(`[auth] account lockout for ${email}: ${timeText}`);
-            }
-
-            throw new Error(msg);
+          // Count this attempt before checking the password: requests sent at
+          // the same time could otherwise all be checked before the first
+          // failure is recorded. A successful login takes its attempt back.
+          // The IP goes first, so a blocked client cannot keep locking accounts.
+          const ipAttempt = await consumeLockoutAttempt(ipKey, 'ip', { max: IP_MAX_ATTEMPTS, ...LOGIN_WINDOW });
+          if (!ipAttempt.allowed) {
+            console.warn(`[auth] ip lockout for ip ${ip}`);
+            throw lockoutError('ip', ipAttempt.lockedUntil);
           }
-          
+          const accountAttempt = await consumeLockoutAttempt(identKey, 'email', { max: EMAIL_MAX_ATTEMPTS, ...LOGIN_WINDOW });
+          if (!accountAttempt.allowed) {
+            console.warn(`[auth] account lockout for ${maskEmail(email)}`);
+            throw lockoutError('account', accountAttempt.lockedUntil);
+          }
+
+          // Why an existing account may not sign in. Only told to someone who
+          // has the password, so it does not reveal which accounts exist.
+          let refusal: string | null = null;
           let user: any = null;
           let isStaff = false; // Flag to identify if the logged-in user is a staff member
           let superAdminRole: string | undefined;
@@ -159,12 +110,15 @@ const authOptions = {
           if (role === 'superadmin') {
             user = await prisma.superAdmin.findUnique({ where: { email } });
             superAdminRole = user?.role;
+            if (user && user.approvalStatus !== 'approved') {
+              refusal = "Your account is waiting for approval by another admin.";
+            }
           } else if (role === 'hospital') {
             const hospitalAccount = await prisma.hospital.findUnique({ where: { contactEmail: email } });
             if (hospitalAccount) {
               // Ensure hospital is approved and active
               if (hospitalAccount.approvalStatus !== 'approved' || hospitalAccount.status !== 'active') {
-                throw new Error("Your hospital account is either pending approval or has been deactivated.");
+                refusal = "Your hospital account is either pending approval or has been deactivated.";
               }
               user = hospitalAccount;
             } else {
@@ -175,7 +129,7 @@ const authOptions = {
               if (staffUser) {
                 // Security Check: Ensure staff's hospital is approved and active
                 if (!staffUser.hospital || staffUser.hospital.approvalStatus !== 'approved' || staffUser.hospital.status !== 'active') {
-                   throw new Error("Your hospital's account is not active.");
+                   refusal = "Your hospital's account is not active.";
                 }
                 user = staffUser;
                 isStaff = true;
@@ -188,27 +142,27 @@ const authOptions = {
             });
             if (user) {
               // Security Check: Ensure doctor is active and associated with at least one active hospital
-              if (user.status !== 'active') {
-                throw new Error("Your doctor account has been deactivated.");
-              }
               const hasActiveHospital = user.hospitals.some((h: any) => h.hospital.approvalStatus === 'approved' && h.hospital.status === 'active');
-              if (!hasActiveHospital) {
-                throw new Error("Your associated hospital is not active.");
+              if (user.status !== 'active') {
+                refusal = "Your doctor account has been deactivated.";
+              } else if (!hasActiveHospital) {
+                refusal = "Your associated hospital is not active.";
               }
             }
           }
 
-          if (!user || !user.password) {
-            await recordFailedAttempt(identKey, 'email');
-            await recordFailedAttempt(ipKey, 'ip');
+          const passwordsMatch = await bcrypt.compare(password, user?.password || await getUnknownAccountHash());
+          if (!user?.password) {
             throw new Error("Invalid credentials");
           }
           
-          const passwordsMatch = await bcrypt.compare(password, user.password);
-          
             if (passwordsMatch) {
-              // Successful login: reset any recorded failed attempts
-              await resetAttempts(identKey);
+              // The password was right: reset any recorded failed attempts
+              await clearAttempts(identKey);
+              await refundAttempt(ipKey, IP_MAX_ATTEMPTS);
+              if (refusal) {
+                throw new Error(refusal);
+              }
 
               // Strict session concurrency: new login becomes the only active session.
               // This invalidates any previously issued JWTs for this account.
@@ -296,8 +250,6 @@ const authOptions = {
                 mustChangePassword,
               };
           }
-          await recordFailedAttempt(identKey, 'email');
-          await recordFailedAttempt(ipKey, 'ip');
         }
         
         throw new Error("Invalid credentials");

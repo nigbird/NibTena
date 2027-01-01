@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { writeFile, mkdir, unlink } from 'fs/promises';
 import { join } from 'path';
 import { existsSync } from 'fs';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { validateOrigin } from '../../../lib/csrf';
+import { clientIpFromForwardedFor } from '../../../lib/client-ip';
 
 export const runtime = 'nodejs';
 
@@ -119,10 +120,14 @@ function logUploadAttempt(log: UploadLog) {
   }
 }
 
+// Compares in constant time, so response times say nothing about the key.
+function sameKey(a: string, b: string): boolean {
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(a), digest(b));
+}
+
 export async function POST(request: NextRequest) {
-  const clientIp = request.headers.get('x-forwarded-for') || 
-                   request.headers.get('x-real-ip') || 
-                   'unknown';
+  const clientIp = clientIpFromForwardedFor(request.headers.get('x-forwarded-for'));
   const userAgent = request.headers.get('user-agent') || 'unknown';
   const uploadContext = (request.headers.get('x-upload-context') || 'general') as UploadContext;
 
@@ -141,7 +146,7 @@ export async function POST(request: NextRequest) {
       user = null;
     }
     const isSessionAuthorized = !!user && (user.role === 'superadmin' || user.role === 'hospital' || user.role === 'doctor');
-    const hasValidKey = !!configuredKey && providedKey === configuredKey;
+    const hasValidKey = !!configuredKey && sameKey(providedKey, configuredKey);
 
     // Enforce CSRF protection for session-based requests (skip for valid API key requests)
     if (!hasValidKey) {

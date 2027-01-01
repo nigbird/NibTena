@@ -8,6 +8,8 @@ import bcrypt from 'bcryptjs';
 import { validatePasswordAsync } from '@/lib/password-policy';
 import { verifyCsrfToken } from '@/lib/csrf';
 import { verifyAndConsumeResetToken, invalidateAllResetTokensFor } from '@/lib/reset-token';
+import { incrementTokenVersionForRole } from '@/lib/auth-token-version';
+import { createAuditLog, type AuditLogParams } from '@/lib/audit';
 
 const ResetPasswordSchema = z
   .object({
@@ -35,6 +37,13 @@ type DecodedToken = {
   email: string;
   iat: number;
   exp: number;
+};
+
+const AUDIT_ACTOR: Record<DecodedToken['userType'], AuditLogParams['actorType']> = {
+  superadmin: 'SuperAdmin',
+  hospital: 'HospitalAdmin',
+  user: 'User',
+  doctor: 'Doctor',
 };
 
 export async function resetPassword(
@@ -75,17 +84,19 @@ export async function resetPassword(
 
     const { userId, userType } = decoded;
 
+    const { newPassword } = validatedFields.data;
+
+    // Enforce password policy including breach check. Before the link is used
+    // up, so that a refused password can be corrected with the same link.
+    const pwCheck = await validatePasswordAsync(newPassword);
+    if (!pwCheck.valid) {
+      return { success: false, message: pwCheck.errors.join(' '), errors: { newPassword: [pwCheck.errors.join(' ')] } };
+    }
+
     // Ensure token was stored and not used/expired, then mark as used
     const ok = await verifyAndConsumeResetToken(token, userId, userType);
     if (!ok) {
       return { success: false, message: 'Invalid or already used reset link. Please request a new one.' };
-    }
-    const { newPassword } = validatedFields.data;
-
-    // Enforce password policy including breach check
-    const pwCheck = await validatePasswordAsync(newPassword);
-    if (!pwCheck.valid) {
-      return { success: false, message: pwCheck.errors.join(' '), errors: { newPassword: [pwCheck.errors.join(' ')] } };
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
@@ -129,6 +140,18 @@ export async function resetPassword(
     } catch (e) {
       console.error('Failed to invalidate other reset tokens:', e);
     }
+
+    // Sign out everyone using the old password.
+    if (userType === 'user') await incrementTokenVersionForRole('hospital', userId, true);
+    else await incrementTokenVersionForRole(userType, userId, false);
+
+    await createAuditLog({
+      actorId: userId,
+      actorType: AUDIT_ACTOR[userType],
+      action: 'RESET_OWN_PASSWORD',
+      targetId: userId,
+      targetType: userType === 'superadmin' ? 'SuperAdmin' : userType === 'hospital' ? 'Hospital' : userType === 'doctor' ? 'Doctor' : 'User',
+    });
 
     return {
       success: true,

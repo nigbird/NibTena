@@ -114,8 +114,13 @@ export default function EmailConfigDrawer({ isOpen, setIsOpen, onSave, initialSe
             return;
         }
 
-        await saveGlobalEmailSettings(settingsToSave);
-        toast({ title: "Settings Saved", description: "Global email configuration has been saved." });
+        const result = await saveGlobalEmailSettings(settingsToSave);
+        if (!result.success) {
+            toast({ variant: 'destructive', title: 'Not saved', description: result.message });
+            setIsSaving(false);
+            return;
+        }
+        toast({ title: "Settings Saved", description: result.message });
         onSave();
         setIsOpen(false);
     } catch (e: any) {

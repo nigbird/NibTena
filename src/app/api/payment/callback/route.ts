@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
-// Step 5: Callback endpoint for successful payments
+// Step 5: Callback endpoint for successful payments.
+// The guideline asks for 200 on success and 400 on failure. It does not say how
+// the bank computes `Signature`; verify it here once that is documented.
 export async function POST(request: NextRequest) {
   try {
     // ✅ Read Authorization header
@@ -74,7 +76,7 @@ export async function POST(request: NextRequest) {
 
         if (!externalResponse.ok) {
           console.error("❌ Token validation failed:", validateData || externalResponse.statusText);
-          return NextResponse.json({ message: "Invalid token" }, { status: 401 });
+          return NextResponse.json({ message: "Invalid token" }, { status: 400 });
         }
 
       } catch (error) {
@@ -148,13 +150,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: "Appointment not found" }, { status: 400 });
     }
 
-    // Only an appointment that is still awaiting payment can be confirmed. This
-    // blocks replaying a callback to revive cancelled/completed appointments.
-    if (appointment.status !== "pending-payment") {
-      console.warn("⚠️ Payment callback for appointment not awaiting payment:", appointment.id, appointment.status);
-      return NextResponse.json({ message: "Appointment is not awaiting payment" }, { status: 409 });
-    }
-
     // The paid amount and receiving account must match what we requested.
     const expectedAmount = Number(appointment.doctor?.consultationFee);
     const paid = Number(paidAmount);
@@ -169,6 +164,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: "Receiving account does not match" }, { status: 400 });
     }
 
+    // The bank may repeat a callback; the payment it reports was accepted.
+    if (appointment.status === "confirmed") {
+      return NextResponse.json({ message: "Payment already confirmed." }, { status: 200 });
+    }
+
+    // Only an appointment that is still awaiting payment can be confirmed. This
+    // blocks replaying a callback to revive cancelled/completed appointments.
+    if (appointment.status !== "pending-payment") {
+      console.warn("⚠️ Payment callback for appointment not awaiting payment:", appointment.id, appointment.status);
+      return NextResponse.json({ message: "Appointment is not awaiting payment" }, { status: 400 });
+    }
+
     // Conditional update so two concurrent callbacks cannot both succeed.
     const updated = await prisma.appointment.updateMany({
       where: { id: appointment.id, status: "pending-payment" },
@@ -178,7 +185,7 @@ export async function POST(request: NextRequest) {
       },
     });
     if (updated.count === 0) {
-      return NextResponse.json({ message: "Appointment is not awaiting payment" }, { status: 409 });
+      return NextResponse.json({ message: "Appointment is not awaiting payment" }, { status: 400 });
     }
 
     // ✅ Respond success

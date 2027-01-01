@@ -9,12 +9,16 @@ const nextConfig: NextConfig = {
   // location picker mounts. StrictMode never runs in production, so this only
   // affects local dev. See https://github.com/PaulLeCam/react-leaflet/issues/1133
   reactStrictMode: false,
+  poweredByHeader: false,
   // OpenTelemetry Node SDK is loaded from src/instrumentation.node.ts; keep it
   // (and pino) out of the server bundle so Node resolves them at runtime.
   serverExternalPackages: [
     '@opentelemetry/sdk-node',
     '@opentelemetry/auto-instrumentations-node',
     'pino',
+    // Only used in the browser, which has its own build. The Node build pulls in
+    // unzipper, whose optional S3 support cannot be bundled.
+    'exceljs',
   ],
   typescript: {
     ignoreBuildErrors: true,
@@ -79,6 +83,11 @@ const nextConfig: NextConfig = {
       {
         source: '/:path*',
         headers: [
+          {
+            // Browsers ignore this over plain http, so local use is unaffected.
+            key: 'Strict-Transport-Security',
+            value: 'max-age=31536000',
+          },
           {
             key: 'X-Frame-Options',
             value: 'SAMEORIGIN',

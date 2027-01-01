@@ -22,26 +22,16 @@ export async function createResetTokenRecord(token: string, userId: number, user
 }
 
 /**
- * Verify token exists, not used, not expired and mark it used (atomic-ish)
+ * Uses up a token: true only for the one request that finds it unused and not
+ * expired, even when the same link is submitted twice at the same time.
  */
 export async function verifyAndConsumeResetToken(token: string, userId: number, userType: string) {
-  const tokenHash = hashToken(token);
   const now = new Date();
-
-  const rec = await prisma.passwordResetToken.findFirst({
-    where: {
-      userId,
-      userType,
-      tokenHash,
-      used: false,
-      expiresAt: { gt: now },
-    },
+  const consumed = await prisma.passwordResetToken.updateMany({
+    where: { userId, userType, tokenHash: hashToken(token), used: false, expiresAt: { gt: now } },
+    data: { used: true, usedAt: now },
   });
-
-  if (!rec) return false;
-
-  await prisma.passwordResetToken.update({ where: { id: rec.id }, data: { used: true, usedAt: new Date() } });
-  return true;
+  return consumed.count === 1;
 }
 
 export async function invalidateAllResetTokensFor(userId: number, userType: string) {

@@ -8,6 +8,7 @@ import { validatePasswordAsync } from '@/lib/password-policy';
 import { getVerifiedUser } from '@/lib/permissions';
 import { verifyCsrfToken } from '@/lib/csrf';
 import { incrementTokenVersionForRole } from '@/lib/auth-token-version';
+import { createAuditLog } from '@/lib/audit';
 
 const ProfileSchema = z.object({
   name: z.string().min(2, { message: 'Name must be at least 2 characters.' }),
@@ -46,6 +47,15 @@ export async function updateSuperAdminProfile(userId: number, prevState: Profile
     await prisma.superAdmin.update({
       where: { id: userId },
       data: validatedFields.data,
+    });
+
+    await createAuditLog({
+      actorId: userId,
+      actorType: 'SuperAdmin',
+      action: 'UPDATE_OWN_PROFILE',
+      targetId: userId,
+      targetType: 'SuperAdmin',
+      changes: validatedFields.data,
     });
 
     if (emailChanged) {
@@ -121,6 +131,14 @@ export async function updateSuperAdminPassword(userId: number, prevState: Passwo
         });
 
         await incrementTokenVersionForRole('superadmin', userId);
+
+        await createAuditLog({
+          actorId: userId,
+          actorType: 'SuperAdmin',
+          action: 'UPDATE_OWN_PASSWORD',
+          targetId: userId,
+          targetType: 'SuperAdmin',
+        });
 
         return { success: true, message: 'Password updated successfully. You will be logged out shortly to sign in again.' };
 

@@ -6,24 +6,11 @@ import { requireHospitalPermission, getVerifiedUser } from '@/lib/permissions';
 import { revalidatePath } from 'next/cache';
 import type { EmailSettings } from '@prisma/client';
 import { z } from 'zod';
-import nodemailer from 'nodemailer';
 import { createAuditLog } from '@/lib/audit';
 import { ImapFlow } from 'imapflow';
-import dns from 'dns';
-import net from 'net';
-
-async function resolveSmtpHost(hostname: string): Promise<{ host: string; servername?: string }> {
-  if (!hostname || net.isIP(hostname)) return { host: hostname };
-  try {
-    const addresses = await dns.promises.resolve4(hostname);
-    if (addresses.length > 0) {
-      return { host: addresses[0], servername: hostname };
-    }
-  } catch (e) {
-    // fall back to letting the OS/nodemailer resolve the hostname normally
-  }
-  return { host: hostname };
-}
+import { encryptEmailPassword } from '@/lib/email-secret';
+import { createMailTransport, readSavedPassword } from '@/lib/mailer';
+import { resolveMailHost } from '@/lib/mail-host';
 
 const EmailSettingsSchema = z.object({
   id: z.number().optional(),
@@ -49,16 +36,36 @@ const EmailSettingsSchema = z.object({
 
 export type EmailSettingsType = z.infer<typeof EmailSettingsSchema>;
 
+export type SaveEmailSettingsResult = { success: boolean; message: string };
+
+const PASSWORD_NEEDED_AGAIN = 'Please enter the password again: it is needed when the server, port, encryption or email address changes.';
+
+// Saved passwords never leave the server; the forms show an empty field instead.
+function withoutPasswords<T extends EmailSettings>(settings: T): T {
+  return { ...settings, smtpPass: '', imapPass: null };
+}
+
+type MailAccount = { smtpHost: string; smtpPort: number; smtpUser: string; smtpEncryption: string };
+
+// A saved password may only be used with the account it was saved for. Otherwise
+// someone could point the settings at their own server and receive it.
+function isSameMailAccount(a: MailAccount, b: MailAccount): boolean {
+  return a.smtpHost.trim().toLowerCase() === b.smtpHost.trim().toLowerCase()
+    && a.smtpPort === b.smtpPort
+    && a.smtpUser === b.smtpUser
+    && a.smtpEncryption === b.smtpEncryption;
+}
+
 // Only super admins and hospital users allowed to manage settings may test
 // SMTP/IMAP connections; otherwise this is an open SSRF / port-scan endpoint.
-async function canManageEmailSettings(): Promise<boolean> {
+async function emailSettingsManager(): Promise<'platform' | 'hospital' | null> {
   const user = await getVerifiedUser();
-  if (!user) return false;
-  if (user.role === 'superadmin') return true;
+  if (!user) return null;
+  if (user.role === 'superadmin') return user.superAdminRole === 'both' ? 'platform' : null;
   if (user.role === 'hospital' && typeof user.hospitalId === 'number') {
-    return requireHospitalPermission('Settings:Update', user.hospitalId);
+    return (await requireHospitalPermission('Settings:Update', user.hospitalId)) ? 'hospital' : null;
   }
-  return false;
+  return null;
 }
 
 export async function getEmailSettings(hospitalId: number) {
@@ -75,23 +82,18 @@ export async function getEmailSettings(hospitalId: number) {
     }),
   ]);
 
-  // Mask sensitive data before returning to client
-  if (customSettings) {
-    customSettings.smtpPass = '';
-    customSettings.imapPass = null;
-  }
-  globalSettings.forEach(s => {
-    s.smtpPass = '';
-    s.imapPass = null;
-  });
-
-  return { customSettings, globalSettings };
+  return {
+    customSettings: customSettings && withoutPasswords(customSettings),
+    globalSettings: globalSettings.map(withoutPasswords),
+  };
 }
 
-export async function updateEmailSettings(hospitalId: number, data: Partial<EmailSettingsType>) {
+export async function updateEmailSettings(hospitalId: number, data: Partial<EmailSettingsType>): Promise<SaveEmailSettingsResult> {
   const allowed = await requireHospitalPermission('Settings:Update', hospitalId);
-  if (!allowed) throw new Error('Unauthorized');
-    const parsed = EmailSettingsSchema.parse(data);
+  if (!allowed) return { success: false, message: 'Unauthorized' };
+    const validated = EmailSettingsSchema.safeParse(data);
+    if (!validated.success) return { success: false, message: validated.error.issues.map(i => i.message).join(' ') };
+    const parsed = validated.data;
 
     const settingsData: any = {
         name: parsed.name,
@@ -106,12 +108,12 @@ export async function updateEmailSettings(hospitalId: number, data: Partial<Emai
 
     const existingSettings = await prisma.emailSettings.findFirst({ where: { hospitalId } });
 
-    if (parsed.smtpPass && parsed.smtpPass.length > 0) {
-        settingsData.smtpPass = parsed.smtpPass;
-    } else if (existingSettings) {
-        settingsData.smtpPass = existingSettings.smtpPass;
-    } else {
-        throw new Error('Password is required for a new email configuration.');
+    if (parsed.smtpPass) {
+        settingsData.smtpPass = encryptEmailPassword(parsed.smtpPass);
+    } else if (!existingSettings) {
+        return { success: false, message: 'Password is required for a new email configuration.' };
+    } else if (!isSameMailAccount(existingSettings, parsed)) {
+        return { success: false, message: PASSWORD_NEEDED_AGAIN };
     }
 
     let result: EmailSettings | null = null;
@@ -144,79 +146,71 @@ export async function updateEmailSettings(hospitalId: number, data: Partial<Emai
     console.error('[audit] failed to log email settings change', err);
   }
 
-  return result;
+  return { success: true, message: 'Your email configuration has been updated.' };
 }
 
+/**
+ * Tries to sign in to a mail server. With a password in `settings` that account
+ * is tested; without one, the saved configuration `settings.id` is, using the
+ * password on the server.
+ */
 export async function testEmailConnection(settings: EmailSettingsType) {
-  if (!(await canManageEmailSettings())) {
-    return {
-      smtp: { success: false, error: 'Unauthorized' },
-      imap: { success: false, error: 'Unauthorized' },
-    };
+  const failed = (error: string) => ({
+    smtp: { success: false, error },
+    imap: { success: false, error },
+  });
+
+  const manager = await emailSettingsManager();
+  if (!manager) return failed('Unauthorized');
+
+  const validated = EmailSettingsSchema.safeParse(settings);
+  if (!validated.success) return failed(validated.error.issues.map(i => i.message).join(' '));
+  const requested = validated.data;
+
+  let password = requested.smtpPass;
+  let chosenByHospital = manager === 'hospital';
+  if (!password) {
+    const saved = requested.id ? await prisma.emailSettings.findUnique({ where: { id: requested.id } }) : null;
+    const allowed = saved?.isGlobal
+      || (typeof saved?.hospitalId === 'number' && await requireHospitalPermission('Settings:Update', saved.hospitalId));
+    if (!saved || !allowed) return failed('SMTP settings are incomplete.');
+    if (!isSameMailAccount(saved, requested)) return failed(PASSWORD_NEEDED_AGAIN);
+    if (saved.isGlobal) chosenByHospital = false;
+    try {
+      password = await readSavedPassword(saved);
+    } catch (error) {
+      console.error('[email-actions] could not read a saved email password:', (error as Error).message);
+      return failed('The saved password could not be read. Please enter it again and save.');
+    }
   }
 
   const results = {
     smtp: { success: false, error: 'Unknown error' },
-    imap: { success: false, error: 'Unknown error' },
+    imap: { success: true, error: '' }, // stays like this when there is no IMAP server to test
   };
 
-    // If it's a gmail setup from a simplified form, ensure imap fields are set correctly for testing
-    const settingsToTest = { ...settings } as EmailSettingsType;
-    if (settings.smtpHost === 'smtp.gmail.com' || !settings.imapHost) {
-        settingsToTest.imapHost = 'imap.gmail.com';
-        settingsToTest.imapPort = 993;
-        settingsToTest.imapEncryption = 'ssl';
-        settingsToTest.imapUser = settings.smtpUser;
-        settingsToTest.imapPass = settings.smtpPass;
-    }
-
-  if (!settingsToTest.smtpHost || !settingsToTest.smtpPort || !settingsToTest.smtpUser || !settingsToTest.smtpPass) {
-    results.smtp.error = 'SMTP settings are incomplete.';
-  } else {
-    try {
-      const isSsl = settingsToTest.smtpPort === 465 || settingsToTest.smtpEncryption === 'ssl';
-      const isStartTls = !isSsl && (settingsToTest.smtpEncryption === 'tls' || settingsToTest.smtpPort === 587);
-      const tlsRejectUnauthorized = process.env.NODE_ENV === 'production' && process.env.EMAIL_ALLOW_INSECURE !== 'true';
-      const resolvedHost = await resolveSmtpHost(settingsToTest.smtpHost);
-
-      const transporter = nodemailer.createTransport({
-        host: resolvedHost.host,
-        port: settingsToTest.smtpPort,
-        secure: isSsl, // true for port 465 (SSL)
-        requireTLS: !!isStartTls, // enforce STARTTLS when using TLS/port 587
-        auth: {
-          user: settingsToTest.smtpUser,
-          pass: settingsToTest.smtpPass,
-        },
-        tls: {
-          rejectUnauthorized: !!tlsRejectUnauthorized,
-          servername: resolvedHost.servername,
-        },
-      });
-      await transporter.verify();
-      results.smtp = { success: true, error: '' };
-    } catch (error: any) {
-      results.smtp = { success: false, error: error.message };
-    }
+  try {
+    const transporter = await createMailTransport({ ...requested, smtpPass: password }, { chosenByHospital });
+    await transporter.verify();
+    results.smtp = { success: true, error: '' };
+  } catch (error: any) {
+    results.smtp = { success: false, error: error.message };
   }
 
-  if (!settingsToTest.imapHost || !settingsToTest.imapUser || !settingsToTest.imapPass) {
-    results.imap = { success: true, error: '' }; // IMAP not configured — SMTP-only, skip
-  } else {
+  // Only Gmail's IMAP server is known from the SMTP settings. The password must
+  // not be tried anywhere else.
+  if (requested.smtpHost.trim().toLowerCase() === 'smtp.gmail.com') {
     let client: ImapFlow | null = null;
     try {
-      const imapSecure = settingsToTest.imapEncryption === 'ssl' || Number(settingsToTest.imapPort) === 993;
-      const imapTlsRejectUnauthorized = process.env.NODE_ENV === 'production' && process.env.EMAIL_ALLOW_INSECURE !== 'true';
-
+      const resolvedHost = await resolveMailHost('imap.gmail.com', 993, { chosenByHospital: false });
       client = new ImapFlow({
-        host: settingsToTest.imapHost,
-        port: Number(settingsToTest.imapPort),
-        secure: imapSecure,
-        auth: {
-          user: settingsToTest.imapUser,
-          pass: settingsToTest.imapPass,
-        },
-        tls: { rejectUnauthorized: !!imapTlsRejectUnauthorized }
+        host: resolvedHost.host,
+        servername: resolvedHost.servername,
+        port: 993,
+        secure: true,
+        auth: { user: requested.smtpUser, pass: password },
+        tls: { rejectUnauthorized: process.env.NODE_ENV === 'production' && process.env.EMAIL_ALLOW_INSECURE !== 'true' },
+        logger: false,
       });
 
       // Simple test: connect and immediately logout to verify credentials and connectivity
@@ -225,208 +219,11 @@ export async function testEmailConnection(settings: EmailSettingsType) {
       results.imap = { success: true, error: '' };
     } catch (error: any) {
       results.imap = { success: false, error: error.message };
-    } finally {
-      if (client) {
-        try {
-          // ensure client is closed
-          await client.logout().catch(() => null);
-        } catch (e) {
-          console.error('Failed to close IMAP client:', e);
-        }
-      }
+      client?.close();
     }
   }
 
   return results;
-}
-
-export async function getEmailTransporter(hospitalId?: number) {
-    let configToUse: EmailSettings | null = null;
-    
-    // If hospitalId is provided, try to find its specific configuration
-    if (hospitalId) {
-      const hospital = await prisma.hospital.findUnique({
-        where: { id: hospitalId },
-        select: { useGlobalEmailId: true, customEmail: { select: { id: true, name: true, smtpHost: true, smtpPort: true, smtpUser: true, smtpPass: true, smtpEncryption: true, configured: true, isGlobal: true } } }
-      });
-
-      if (hospital) {
-        if (hospital.useGlobalEmailId) {
-          configToUse = await prisma.emailSettings.findUnique({ where: { id: hospital.useGlobalEmailId } });
-        } else if (hospital.customEmail) {
-          configToUse = hospital.customEmail as any;
-        }
-      }
-    }
-
-    // If no hospital-specific config is found (or no hospitalId was given),
-    // fall back to the first available global setting.
-    if (!configToUse) {
-        configToUse = await prisma.emailSettings.findFirst({
-            where: { isGlobal: true }
-        });
-    }
-
-    // Env-var fallback: use if SMTP_HOST + SMTP_EMAIL_USER are set in .env
-    if (!configToUse && process.env.SMTP_HOST && process.env.SMTP_EMAIL_USER) {
-        configToUse = {
-            id: 0,
-            name: process.env.COMPANY_NAME || 'NibAppointment',
-            smtpHost: process.env.SMTP_HOST,
-            smtpPort: parseInt(process.env.SMTP_PORT || '587', 10),
-            smtpUser: process.env.SMTP_EMAIL_USER,
-            smtpPass: process.env.SMTP_EMAIL_PASS || '',
-            // Encryption must match the port's actual protocol (465 = implicit
-            // TLS/SSL, everything else = STARTTLS), not the SMTP_SECURE flag —
-            // a mismatch here (e.g. port 587 with SMTP_SECURE=true) makes
-            // nodemailer attempt a TLS handshake on a plaintext port, which
-            // fails with "wrong version number".
-            smtpEncryption: parseInt(process.env.SMTP_PORT || '587', 10) === 465 ? 'ssl' : 'tls',
-            imapHost: null, imapPort: null, imapUser: null, imapPass: null, imapEncryption: null,
-            configured: true,
-            isGlobal: true,
-            hospitalId: null,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-        } as any;
-    }
-
-    if (!configToUse || !configToUse.configured) {
-        const context = hospitalId ? `for hospital ID ${hospitalId}` : 'globally';
-        throw new Error(`Email is not configured ${context}.`);
-    }
-
-    const isSsl = configToUse.smtpPort === 465 || configToUse.smtpEncryption === 'ssl';
-    const isStartTls = !isSsl && (configToUse.smtpEncryption === 'tls' || configToUse.smtpPort === 587);
-    const tlsRejectUnauthorized = process.env.NODE_ENV === 'production' && process.env.EMAIL_ALLOW_INSECURE !== 'true';
-    const resolvedHost = await resolveSmtpHost(configToUse.smtpHost);
-
-    return {
-      transporter: nodemailer.createTransport({
-        host: resolvedHost.host,
-        port: configToUse.smtpPort,
-        secure: isSsl,
-        requireTLS: !!isStartTls,
-        auth: {
-          user: configToUse.smtpUser,
-          pass: configToUse.smtpPass,
-        },
-        tls: {
-          rejectUnauthorized: !!tlsRejectUnauthorized,
-          servername: resolvedHost.servername
-        }
-      }),
-      fromUser: configToUse.smtpUser,
-      fromName: configToUse.name,
-    };
-}
-
-
-export async function sendWelcomeEmail(
-    entityType: 'hospital' | 'doctor' | 'staff',
-    details: { name: string; email: string; role?: string },
-    hospitalId?: number
-) {
-    const subject = `Welcome to Nib Appointment - Your Account is Ready`;
-    const loginUrl = entityType === 'doctor'
-        ? `${process.env.NEXT_PUBLIC_BASE_URL}/doctor-portal/login`
-        : `${process.env.NEXT_PUBLIC_BASE_URL}/hospital-admin/login`;
-
-    const html = `
-        <div style="font-family: sans-serif; padding: 20px; color: #333;">
-            <h2>Welcome to NibAppointment, ${details.name}!</h2>
-            <p>Your ${entityType === 'hospital' ? '' : `${details.role || ''} `}account has been created.</p>
-            <p>You have been assigned a temporary password by your administrator. You will be required to change it upon your first login.</p>
-             <p style="margin: 20px 0;">
-                <a href="${loginUrl}" style="background-color: #F7D488; color: #2E2E2E; padding: 12px 20px; text-decoration: none; border-radius: 8px; font-weight: bold;">
-                    Login to Your Account
-                </a>
-            </p>
-            <p>Thank you!</p>
-        </div>
-    `;
-
-    try {
-        const { transporter, fromUser, fromName } = await getEmailTransporter(hospitalId);
-
-        const info = await transporter.sendMail({
-            from: `"${fromName}" <${fromUser}>`,
-            to: details.email,
-            subject: subject,
-            html: html,
-        });
-
-        console.log("Welcome email sent to %s: %s", details.email, info.messageId);
-        return { success: true, messageId: info.messageId };
-    } catch (error: any) {
-        console.error(`Failed to send welcome email to ${details.email}:`, error);
-        return { success: false, error: error.message };
-    }
-}
-
-export async function sendSetPasswordEmail(email: string, token: string, hospitalId?: number) {
-    const subject = `Set Your Password for NibAppointment`;
-    const setPasswordUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/reset-password?token=${token}`;
-
-    const html = `
-        <div style="font-family: sans-serif; padding: 20px; color: #333;">
-            <h2>Activate Your NibAppointment Account</h2>
-            <p>An account has been created for you. To get started, you need to set your password by clicking the link below.</p>
-            <p>This link is valid for 1 hour.</p>
-            <p style="margin: 20px 0;">
-                <a href="${setPasswordUrl}" style="background-color: #F7D488; color: #2E2E2E; padding: 12px 20px; text-decoration: none; border-radius: 8px; font-weight: bold;">
-                    Set Your Password
-                </a>
-            </p>
-            <p>If you did not expect this, you can safely ignore this email.</p>
-            <p>Thank you!</p>
-        </div>
-    `;
-
-     try {
-        const { transporter, fromUser, fromName } = await getEmailTransporter(hospitalId);
-
-        const info = await transporter.sendMail({
-            from: `"${fromName}" <${fromUser}>`,
-            to: email,
-            subject: subject,
-            html: html,
-        });
-
-        console.log("Set password email sent to %s: %s", email, info.messageId);
-        return { success: true, messageId: info.messageId };
-    } catch (error: any) {
-        console.error(`Failed to send set password email to ${email}:`, error);
-        return { success: false, error: error.message };
-    }
-}
-
-
-export async function sendHospitalEmail(
-    hospitalId: number, 
-    to: string, 
-    subject: string, 
-    text: string, 
-    html?: string
-) {
-  try {
-    const { transporter, fromUser } = await getEmailTransporter(hospitalId);
-    const hospital = await prisma.hospital.findUnique({ where: { id: hospitalId }, select: { name: true } });
-    
-    const info = await transporter.sendMail({
-      from: `"${hospital?.name || 'NibAppointment System'}" <${fromUser}>`,
-      to,
-      subject,
-      text,
-      html,
-    });
-
-    console.log("Message sent: %s", info.messageId);
-    return { success: true, messageId: info.messageId };
-  } catch (error: any) {
-    console.error("Failed to send email:", error);
-    return { success: false, error: error.message };
-  }
 }
 
 // ---- Super Admin Actions ----
@@ -436,18 +233,21 @@ export async function getGlobalEmailSettings() {
   if (!user || user.role !== 'superadmin' || (user.superAdminRole !== 'both')) {
     return [];
   }
-  return await prisma.emailSettings.findMany({
+  const settings = await prisma.emailSettings.findMany({
     where: { isGlobal: true },
     orderBy: { name: 'asc' },
   });
+  return settings.map(withoutPasswords);
 }
 
-export async function saveGlobalEmailSettings(data: Omit<EmailSettingsType, 'hospitalId'>) {
+export async function saveGlobalEmailSettings(data: Omit<EmailSettingsType, 'hospitalId'>): Promise<SaveEmailSettingsResult> {
     const user = await getVerifiedUser();
     if (!user || user.role !== 'superadmin' || (user.superAdminRole !== 'both')) {
-      throw new Error('Unauthorized');
+      return { success: false, message: 'Unauthorized' };
     }
-    const validatedData = EmailSettingsSchema.parse(data);
+    const validated = EmailSettingsSchema.safeParse(data);
+    if (!validated.success) return { success: false, message: validated.error.issues.map(i => i.message).join(' ') };
+    const validatedData = validated.data;
 
     const settingsData: any = {
         name: validatedData.name,
@@ -461,23 +261,23 @@ export async function saveGlobalEmailSettings(data: Omit<EmailSettingsType, 'hos
     };
 
     let result: EmailSettings | null = null;
-    if (data.id) {
-        if (validatedData.smtpPass && validatedData.smtpPass.length > 0) {
-            settingsData.smtpPass = validatedData.smtpPass;
-        } else {
-            const existing = await prisma.emailSettings.findUnique({ where: { id: data.id } });
-            if (!existing) throw new Error('Configuration not found.');
-            settingsData.smtpPass = existing.smtpPass;
+    if (validatedData.smtpPass) {
+        settingsData.smtpPass = encryptEmailPassword(validatedData.smtpPass);
+    }
+    if (validatedData.id) {
+        const existing = await prisma.emailSettings.findFirst({ where: { id: validatedData.id, isGlobal: true } });
+        if (!existing) return { success: false, message: 'Configuration not found.' };
+        if (!validatedData.smtpPass && !isSameMailAccount(existing, validatedData)) {
+            return { success: false, message: PASSWORD_NEEDED_AGAIN };
         }
-        result = await prisma.emailSettings.update({ where: { id: data.id }, data: settingsData });
+        result = await prisma.emailSettings.update({ where: { id: existing.id }, data: settingsData });
     } else {
-        if (!validatedData.smtpPass || validatedData.smtpPass.length === 0) {
-            throw new Error('Password is required for a new email configuration.');
+        if (!validatedData.smtpPass) {
+            return { success: false, message: 'Password is required for a new email configuration.' };
         }
-        settingsData.smtpPass = validatedData.smtpPass;
-        const existing = await prisma.emailSettings.findFirst({ where: { name: data.name, isGlobal: true } });
+        const existing = await prisma.emailSettings.findFirst({ where: { name: validatedData.name, isGlobal: true } });
         if (existing) {
-            throw new Error('A global email configuration with this name already exists.');
+            return { success: false, message: 'A global email configuration with this name already exists.' };
         }
         result = await prisma.emailSettings.create({ data: settingsData });
     }
@@ -487,7 +287,7 @@ export async function saveGlobalEmailSettings(data: Omit<EmailSettingsType, 'hos
       await createAuditLog({
       actorId: actor?.id ?? 'system',
       actorType: actor?.role === 'superadmin' ? 'SuperAdmin' : 'User',
-      action: data.id ? 'UPDATE_GLOBAL_EMAIL_SETTINGS' : 'CREATE_GLOBAL_EMAIL_SETTINGS',
+      action: validatedData.id ? 'UPDATE_GLOBAL_EMAIL_SETTINGS' : 'CREATE_GLOBAL_EMAIL_SETTINGS',
       targetId: result.id,
       targetType: 'EmailSettings',
       changes: { name: result.name },
@@ -496,15 +296,15 @@ export async function saveGlobalEmailSettings(data: Omit<EmailSettingsType, 'hos
       console.error('[audit] failed to log global email settings change', err);
     }
 
-    return result;
+    return { success: true, message: 'Global email configuration has been saved.' };
 }
 
-export async function deleteGlobalEmailSetting(id: number) {
+export async function deleteGlobalEmailSetting(id: number): Promise<void> {
    const user = await getVerifiedUser();
    if (!user || user.role !== 'superadmin' || (user.superAdminRole !== 'both')) {
      throw new Error('Unauthorized');
    }
-   const deleted = await prisma.emailSettings.delete({ where: { id }});
+   await prisma.emailSettings.delete({ where: { id, isGlobal: true } });
    try {
      const actor = await getVerifiedUser();
      await createAuditLog({
@@ -517,13 +317,15 @@ export async function deleteGlobalEmailSetting(id: number) {
    } catch (err) {
      console.error('[audit] failed to log delete global email setting', err);
    }
-   return deleted;
 }
 
 export async function setHospitalEmailPreference(hospitalId: number, type: 'custom' | 'global', globalId: number | null) {
   const allowed = await requireHospitalPermission('Settings:Update', hospitalId);
   if (!allowed) throw new Error('Unauthorized');
   if (type === 'global' && globalId) {
+    // Another hospital's own settings have an id too; only shared ones may be chosen.
+    const shared = await prisma.emailSettings.findFirst({ where: { id: globalId, isGlobal: true }, select: { id: true } });
+    if (!shared) throw new Error('Email configuration not found.');
     await prisma.hospital.update({
       where: { id: hospitalId },
       data: { useGlobalEmailId: globalId }
@@ -554,43 +356,4 @@ export async function setHospitalEmailPreference(hospitalId: number, type: 'cust
   } catch (err) {
     console.error('[audit] failed to log hospital email preference change', err);
   }
-}
-
-export async function sendPasswordResetEmail(email: string, token: string, hospitalId?: number) {
-    const subject = `Reset Your NibAppointment Password`;
-    const resetUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/reset-password?token=${token}`;
-
-    const html = `
-        <div style="font-family: sans-serif; padding: 20px; color: #333;">
-            <h2>Password Reset Request</h2>
-            <p>You are receiving this email because a password reset was requested for your account.</p>
-            <p>To reset your password, please click the link below. This link is valid for 15 minutes.</p>
-            <p style="margin: 20px 0;">
-                <a href="${resetUrl}" style="background-color: #F7D488; color: #2E2E2E; padding: 12px 20px; text-decoration: none; border-radius: 8px; font-weight: bold;">
-                    Reset Your Password
-                </a>
-            </p>
-            <p>If you did not request a password reset, you can safely ignore this email.</p>
-            <p>Thank you!</p>
-        </div>
-    `;
-
-    try {
-      // For password resets, prefer a hospital-specific configuration when provided,
-      // otherwise fall back to the global configuration.
-      const { transporter, fromUser, fromName } = await getEmailTransporter(hospitalId);
-
-        const info = await transporter.sendMail({
-            from: `"${fromName}" <${fromUser}>`,
-            to: email,
-            subject: subject,
-            html: html,
-        });
-
-        console.log("Password reset email sent to %s: %s", email, info.messageId);
-        return { success: true, messageId: info.messageId };
-    } catch (error: any) {
-        console.error(`Failed to send password reset email to ${email}:`, error);
-        return { success: false, error: error.message };
-    }
 }

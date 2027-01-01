@@ -8,16 +8,6 @@ const maskSecret = (t: string) => (!t || t.length <= 8 ? '****' : `${t.slice(0, 
 export async function GET(request: Request) {
   try {
     const headerList = await headers();
-    const safeHeaders = Object.fromEntries(
-      Array.from(headerList.entries()).map(([key, value]) => {
-        const lower = key.toLowerCase();
-        if (lower === 'authorization' || lower === 'cookie') {
-          return [key, maskSecret(value)];
-        }
-        return [key, value];
-      })
-    );
-    console.log('Connect route - incoming headers:', safeHeaders);
     const authHeader = headerList.get('Authorization');
 
     if (!authHeader) {

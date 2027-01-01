@@ -9,6 +9,7 @@ import { AuthLoading, AuthShell, OtpField } from '@/components/patient-portal/au
 import { ctaClass } from '@/components/patient-portal/ui';
 import { cn } from '@/lib/utils';
 import { formatPhone } from '@/lib/phone';
+import { sameSitePath } from '@/lib/same-site-path';
 import { initiateYagoutBooking } from '../../book/[doctorId]/yagout-actions';
 import { verifyOtpAndGetPatient, generateAndSendOtp } from '@/app/user/appointments/actions';
 import { PatientContext } from '@/context/PatientContext';
@@ -24,7 +25,7 @@ function OtpForm() {
   const bookingDataString = searchParams.get('bookingData');
   const isBooking = !!bookingDataString;
   // Where the patient was before being asked to sign in; appointments by default.
-  const redirectUrl = searchParams.get('redirectUrl') || '/user/appointments';
+  const redirectUrl = sameSitePath(searchParams.get('redirectUrl')) ?? '/user/appointments';
 
   const { setPatient } = useContext(PatientContext);
   const { toast } = useToast();

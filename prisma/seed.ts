@@ -7,11 +7,16 @@ const prisma = new PrismaClient();
 async function main() {
   const saltRounds = 10;
 
+  // Running the seed again leaves existing passwords alone, so it cannot put
+  // the default ones back on accounts in use. SEED_RESET_PASSWORDS=true resets them.
+  const resetPassword = (password: string) =>
+    process.env.SEED_RESET_PASSWORDS === 'true' ? { password } : {};
+
   // --- Create Super Admin ---
   const superAdminPassword = await bcrypt.hash('Admin@123', saltRounds);
   await prisma.superAdmin.upsert({
     where: { email: 'superadmin@NibTena.com' },
-    update: { password: superAdminPassword, role: 'both' },
+    update: resetPassword(superAdminPassword),
     create: {
       email: 'superadmin@NibTena.com',
       name: 'Super Admin',
@@ -24,7 +29,7 @@ async function main() {
   const hospitalPassword = await bcrypt.hash('password123', saltRounds);
   await prisma.hospital.upsert({
     where: { contactEmail: 'admin@tikuranbessa.com' },
-    update: { password: hospitalPassword },
+    update: resetPassword(hospitalPassword),
     create: {
       name: 'Tikur Anbessa Specialized Hospital',
       description:
@@ -50,7 +55,7 @@ async function main() {
 
   const hospital3 = await prisma.hospital.upsert({
     where: { contactEmail: 'admin@hu.com' },
-    update: { password: hospitalPassword },
+    update: resetPassword(hospitalPassword),
     create: {
       name: 'Hawassa University Specialized Hospital',
       description:
@@ -76,7 +81,7 @@ async function main() {
 
   const hospital4 = await prisma.hospital.upsert({
     where: { contactEmail: 'admin@ethiotibeb.com' },
-    update: { password: hospitalPassword },
+    update: resetPassword(hospitalPassword),
     create: {
       name: 'Ethio Tibeb Specialized Hospital',
       description:
@@ -101,7 +106,7 @@ async function main() {
   });
   const hospital5 = await prisma.hospital.upsert({
     where: { contactEmail: 'admin@lancet.com' },
-    update: { password: hospitalPassword },
+    update: resetPassword(hospitalPassword),
     create: {
       name: 'Lancet Specialized Hospital',
       description:
@@ -126,7 +131,7 @@ async function main() {
   });
   const hospital7 = await prisma.hospital.upsert({
     where: { contactEmail: 'admin@mekrez.com' },
-    update: { password: hospitalPassword },
+    update: resetPassword(hospitalPassword),
     create: {
       name: 'Mekrez Specialized Hospital',
       description:
@@ -155,7 +160,7 @@ async function main() {
   const doctorPassword = await bcrypt.hash('password123', saltRounds);
   const doctor1 = await prisma.doctor.upsert({
     where: { contact: 'mulugeta.t@NibTena.com' },
-    update: { password: doctorPassword },
+    update: resetPassword(doctorPassword),
     create: {
       name: 'Dr. Mulugeta Tesfaye',
       contact: 'mulugeta.t@NibTena.com',
@@ -173,7 +178,7 @@ async function main() {
 
   const doctor2 = await prisma.doctor.upsert({
     where: { contact: 'selamawit.b@NibTena.com' },
-    update: { password: doctorPassword },
+    update: resetPassword(doctorPassword),
     create: {
       name: 'Dr. Selamawit Bekele',
       contact: 'selamawit.b@NibTena.com',
@@ -190,7 +195,7 @@ async function main() {
   });
   const doctor3 = await prisma.doctor.upsert({
     where: { contact: 'hawi.b@NibTena.com' },
-    update: { password: doctorPassword },
+    update: resetPassword(doctorPassword),
     create: {
       name: 'Dr. Hawi B.',
       contact: 'hawi.b@NibTena.com',
@@ -207,7 +212,7 @@ async function main() {
   });
   const doctor4 = await prisma.doctor.upsert({
     where: { contact: 'Nuhamin.b@NibTena.com' },
-    update: { password: doctorPassword },
+    update: resetPassword(doctorPassword),
     create: {
       name: 'Dr. Nuhamin B.',
       contact: 'Nuhamin.b@NibTena.com',

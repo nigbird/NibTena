@@ -13,15 +13,16 @@ import { verifyCsrfToken } from '@/lib/csrf';
 import { verifyPatientSessionCookie } from '@/lib/session';
 import { AppointmentFormSchema, isBookableSlot, normalizePhoneNumber } from './booking-shared';
 import { isValidEthiopianMobile } from '@/lib/phone';
+import { maskPhone } from '@/lib/mask';
 import { adoptLegacyPatientPhone } from '@/lib/patient-phone';
 
 export type State = {
-  errors?: z.infer<z.ZodError<typeof AppointmentFormSchema>>['formErrors']['fieldErrors'];
+  errors?: Partial<Record<keyof z.infer<typeof AppointmentFormSchema>, string[]>>;
   message?: string | null;
   success?: boolean;
   data?: z.infer<typeof AppointmentFormSchema>;
   paymentToken?: string;
-  transactionId?: string;
+  appointmentId?: string;
 };
 
 async function findOrCreatePatient(phone: string, defaults: { name: string, age: number, gender: 'male' | 'female' }) {
@@ -94,15 +95,11 @@ export async function startBookingProcess(
   }
 
   try {
-     // Normalize phone and ensure patient record and OTP use canonical format
+     // The OTP must be stored under the canonical form of the number
      const normalizedPhone = normalizePhoneNumber(validatedFields.data.phone);
 
-     await findOrCreatePatient(normalizedPhone, {
-         name: validatedFields.data.fullName,
-         age: validatedFields.data.age,
-         gender: validatedFields.data.gender
-     });
-
+     // The patient's details are saved only after the code is verified: until
+     // then anyone could be typing this phone number.
      const otp = await generateAndSaveOtp(normalizedPhone);
      if (!otp.success) {
        return { success: false, message: otp.message };
@@ -267,7 +264,7 @@ export async function getPhoneNumberFromCookie() {
   validSessions.sort((a, b) => (b.iat || 0) - (a.iat || 0));
   const latestSession = validSessions[0];
 
-  console.log('getPhoneNumberFromCookie: derived phoneNumber:', latestSession.phoneNumber, 'from session iat:', latestSession.iat);
+  console.log('getPhoneNumberFromCookie: derived phoneNumber (masked):', maskPhone(latestSession.phoneNumber), 'from session iat:', latestSession.iat);
   return latestSession.phoneNumber;
 }
 
@@ -331,9 +328,9 @@ export async function initiateBookingAndPayment(
   const finalPhone = normalizePhoneNumber(phoneFromCookie || phone);
 
   try {
-    console.log('initiateBookingAndPayment: phoneFromCookie:', phoneFromCookie, 'authToken present:', !!authToken);
+    console.log('initiateBookingAndPayment: phoneFromCookie (masked):', maskPhone(phoneFromCookie), 'authToken present:', !!authToken);
     const maskedAuth = authToken ? (authToken.length <= 8 ? '****' : `${authToken.slice(0,4)}...${authToken.slice(-4)}`) : null;
-    console.log('initiateBookingAndPayment: using authToken (masked):', maskedAuth, 'finalPhone:', finalPhone);
+    console.log('initiateBookingAndPayment: using authToken (masked):', maskedAuth, 'finalPhone (masked):', maskPhone(finalPhone));
 
     const patient = await findOrCreatePatient(finalPhone, { name: fullName, age, gender });
     
@@ -468,13 +465,14 @@ export async function initiateBookingAndPayment(
     }
 
     
-    // 3. Return paymentToken and transactionId to the client so it can poll status
+    // 3. Return paymentToken and the appointment id so the client can poll status.
+    // transactionId stays between this server and the bank.
     return {
       success: true,
       message: 'Payment initiated.',
       data: validatedFields.data,
       paymentToken: paymentToken,
-      transactionId,
+      appointmentId: newAppointment.id,
     };
 
   } catch (error) {

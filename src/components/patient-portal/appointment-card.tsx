@@ -3,21 +3,12 @@
 
 import { useState } from 'react';
 import type { Appointment, Doctor } from '@/lib/definitions';
-import { Clock, Hospital as HospitalIcon, RefreshCw, X } from 'lucide-react';
+import { CalendarX2, Clock, Hospital as HospitalIcon, RefreshCw, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { updateAppointment } from '@/lib/actions';
-import RescheduleDrawer from '@/components/doctor-portal/reschedule-drawer';
 import { format } from 'date-fns';
+import { ConfirmModal } from './modal';
+import { RescheduleModal } from './reschedule-modal';
 import { PortalCard, StatusPill, brandFill, type Tone } from './ui';
 
 type AppointmentCardProps = {
@@ -40,8 +31,8 @@ export default function AppointmentCard({
   appointment,
   onActionSuccess,
 }: AppointmentCardProps) {
-  const [isCancelAlertOpen, setIsCancelAlertOpen] = useState(false);
-  const [isRescheduleDrawerOpen, setIsRescheduleDrawerOpen] = useState(false);
+  const [isCancelOpen, setIsCancelOpen] = useState(false);
+  const [isRescheduleOpen, setIsRescheduleOpen] = useState(false);
 
   const doctor = appointment.doctor;
   const status = statusConfig[appointment.status] || statusConfig.confirmed;
@@ -49,7 +40,6 @@ export default function AppointmentCard({
   const handleConfirmCancel = async () => {
     await updateAppointment(appointment.id, { status: 'cancelled' });
     onActionSuccess('Your appointment has been successfully canceled.');
-    setIsCancelAlertOpen(false);
   };
 
   const handleRescheduleSave = async (date: string, slot: string) => {
@@ -59,7 +49,6 @@ export default function AppointmentCard({
       status: 'rescheduled',
     });
     onActionSuccess('Your appointment has been successfully rescheduled.');
-    setIsRescheduleDrawerOpen(false);
   };
 
   const date = new Date(appointment.appointmentDate);
@@ -109,14 +98,14 @@ export default function AppointmentCard({
             <button
               type="button"
               className="flex h-11 items-center justify-center gap-2 text-secondary transition-colors hover:bg-secondary/5"
-              onClick={() => setIsRescheduleDrawerOpen(true)}
+              onClick={() => setIsRescheduleOpen(true)}
             >
               <RefreshCw className="h-4 w-4" /> Reschedule
             </button>
             <button
               type="button"
               className="flex h-11 items-center justify-center gap-2 border-l text-destructive transition-colors hover:bg-destructive/5"
-              onClick={() => setIsCancelAlertOpen(true)}
+              onClick={() => setIsCancelOpen(true)}
             >
               <X className="h-4 w-4" /> Cancel
             </button>
@@ -124,32 +113,25 @@ export default function AppointmentCard({
         )}
       </PortalCard>
 
-      <AlertDialog open={isCancelAlertOpen} onOpenChange={setIsCancelAlertOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this appointment?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Your visit with {doctor?.name} on {format(date, 'EEE, MMM d')} will be canceled. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmCancel}
-              className="bg-destructive hover:bg-destructive/90"
-            >
-              Yes, cancel
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmModal
+        open={isCancelOpen}
+        onOpenChange={setIsCancelOpen}
+        icon={CalendarX2}
+        title="Cancel this appointment?"
+        description={`Your visit with ${doctor?.name ?? 'the doctor'} on ${format(date, 'EEE, MMM d')} will be canceled. This cannot be undone.`}
+        cancelLabel="Keep it"
+        confirmLabel="Yes, cancel"
+        errorMessage="We couldn't cancel your appointment. Please try again."
+        onConfirm={handleConfirmCancel}
+      />
 
-      <RescheduleDrawer
-        isOpen={isRescheduleDrawerOpen}
-        setIsOpen={setIsRescheduleDrawerOpen}
+      <RescheduleModal
+        open={isRescheduleOpen}
+        onOpenChange={setIsRescheduleOpen}
         appointment={appointment}
+        doctorName={doctor?.name}
         onReschedule={handleRescheduleSave}
-       />
+      />
     </>
   );
 }

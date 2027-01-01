@@ -1,39 +1,27 @@
 
 'use client';
 
-import { BarChart as RechartsBarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell, LineChart as RechartsLineChart, Line } from 'recharts';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { LineChart, PieChart as PieChartIcon, DollarSign, BarChart as BarChartIcon, Users } from 'lucide-react';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Banknote, BriefcaseMedical, Calendar, Stethoscope, Users } from 'lucide-react';
+import { EmptyState } from '@/components/patient-portal/ui';
+import { DashboardCard, StatCard, StatusBreakdown, chartColors, chartTooltipStyle } from '@/components/staff-portal/dashboard';
 import type { Appointment, Doctor, Patient } from '@/lib/definitions';
 import { useMemo, useState } from 'react';
 import { addDays, format, parseISO, startOfDay } from 'date-fns';
 import { countsAsRevenue } from '@/lib/payment-display';
 
-const COLORS = ['hsl(var(--accent))', 'hsl(var(--primary))', 'hsl(var(--destructive))'];
-
-const RADIAN = Math.PI / 180;
-const renderCustomizedLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent }: any) => {
-  const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
-  const x = cx + radius * Math.cos(-midAngle * RADIAN);
-  const y = cy + radius * Math.sin(-midAngle * RADIAN);
-
-  return (
-    <text x={x} y={y} fill="white" textAnchor="middle" dominantBaseline="central" className="text-xs font-bold">
-      {`${(percent * 100).toFixed(0)}%`}
-    </text>
-  );
-};
+const tick = { fontSize: 12, fill: chartColors.text };
 
 interface HospitalAdminDashboardClientProps {
     initialReportData: {
         appointments: (Appointment & { patient: Patient, doctor: Doctor | null })[],
         doctors: Doctor[],
     };
-    chartData: { name: string; appointments: number }[];
+    todaysCount: number;
     appointmentStatusData: { name: string; value: number }[];
 }
 
-export function HospitalAdminDashboardClient({ initialReportData, chartData, appointmentStatusData }: HospitalAdminDashboardClientProps) {
+export function HospitalAdminDashboardClient({ initialReportData, todaysCount, appointmentStatusData }: HospitalAdminDashboardClientProps) {
     
     const [reportData] = useState(initialReportData);
 
@@ -99,104 +87,54 @@ export function HospitalAdminDashboardClient({ initialReportData, chartData, app
 
   }, [reportData]);
 
+    const doctorRevenue = filteredData?.doctorRevenueData ?? [];
+
     return (
-        <div className="space-y-6">
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-2">
-              <Card className="shadow-sm bg-blue-50 dark:bg-blue-900/30">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Total Patients</CardTitle>
-                  <Users className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">{filteredData?.totalPatients}</div>
-                  <p className="text-xs text-muted-foreground">booked an appointment</p>
-                </CardContent>
-              </Card>
-              <Card className="shadow-sm bg-green-50 dark:bg-green-900/30">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Total Revenue</CardTitle>
-                  <DollarSign className="h-5 w-5 text-green-700 dark:text-green-400" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">{filteredData?.totalRevenue.toLocaleString()} ETB</div>
-                  <p className="text-xs text-muted-foreground">from paid appointments</p>
-                </CardContent>
-              </Card>
+        <>
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-6 2xl:grid-cols-5">
+                <StatCard className="lg:col-span-2 2xl:col-span-1" label="Today's appointments" value={todaysCount} hint="scheduled for today" icon={Calendar} href="/hospital-admin/queue" />
+                <StatCard className="lg:col-span-2 2xl:col-span-1" label="Total appointments" value={reportData.appointments.length} hint="upcoming and past" icon={BriefcaseMedical} href="/hospital-admin/appointments" />
+                <StatCard className="lg:col-span-2 2xl:col-span-1" label="Total doctors" value={reportData.doctors.length} hint="at this hospital" icon={Stethoscope} href="/hospital-admin/doctors" />
+                <StatCard className="lg:col-span-3 2xl:col-span-1" label="Total patients" value={filteredData?.totalPatients} hint="booked an appointment" icon={Users} />
+                <StatCard className="col-span-2 lg:col-span-3 2xl:col-span-1" label="Total revenue" value={`${(filteredData?.totalRevenue ?? 0).toLocaleString()} ETB`} hint="from paid appointments" icon={Banknote} />
             </div>
-            <div className="grid gap-6 md:grid-cols-2">
-                 <Card className="shadow-lg">
-                    <CardHeader>
-                        <CardTitle className="font-headline flex items-center gap-2"><LineChart className="h-5 w-5" /> Appointments Trend</CardTitle>
-                        <CardDescription>Number of appointments created over the selected period.</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <ResponsiveContainer width="100%" height={300}>
-                        <RechartsLineChart data={filteredData?.appointmentsTrendData}>
-                            <CartesianGrid strokeDasharray="3 3" />
-                            <XAxis dataKey="date" fontSize={12} tickLine={false} axisLine={false} />
-                            <YAxis fontSize={12} tickLine={false} axisLine={false} allowDecimals={false} />
-                            <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--background))', borderColor: 'hsl(var(--border))' }}/>
-                            <Legend wrapperStyle={{ fontSize: '14px' }} />
-                            <Line type="monotone" dataKey="count" name="Appointments" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
-                        </RechartsLineChart>
+
+            <div className="grid gap-4 lg:gap-6 xl:grid-cols-3">
+                <DashboardCard title="Appointments trend" description="New bookings made each day, last 30 days." className="xl:col-span-2">
+                    <div className="h-[280px]">
+                        <ResponsiveContainer width="100%" height="100%" className="h-full">
+                            <AreaChart data={filteredData?.appointmentsTrendData} margin={{ top: 8, right: 8, left: -22, bottom: 0 }}>
+                                <CartesianGrid vertical={false} stroke={chartColors.grid} />
+                                <XAxis dataKey="date" tick={tick} tickLine={false} axisLine={false} minTickGap={28} />
+                                <YAxis tick={tick} tickLine={false} axisLine={false} allowDecimals={false} />
+                                <Tooltip contentStyle={chartTooltipStyle} cursor={{ stroke: 'hsl(30 20% 75%)' }} />
+                                <Area type="monotone" dataKey="count" name="Appointments" stroke={chartColors.gold} strokeWidth={2} fill={chartColors.gold} fillOpacity={0.1} activeDot={{ r: 5, stroke: '#fff', strokeWidth: 2 }} />
+                            </AreaChart>
                         </ResponsiveContainer>
-                    </CardContent>
-                </Card>
-                <Card className="shadow-lg">
-                    <CardHeader>
-                    <CardTitle className="font-headline flex items-center gap-2"><BarChartIcon className="h-5 w-5" /> Doctor Revenue</CardTitle>
-                    <CardDescription>Revenue generated by each doctor from paid appointments.</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                    <ResponsiveContainer width="100%" height={300}>
-                        <RechartsBarChart data={filteredData?.doctorRevenueData} layout="vertical" margin={{ left: 10, right: 30, top: 5, bottom: 5 }}>
-                        <CartesianGrid strokeDasharray="3 3" />
-                        <XAxis type="number" fontSize={12} allowDecimals={false} />
-                        <YAxis type="category" dataKey="name" fontSize={12} width={80} interval={0} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--background))', borderColor: 'hsl(var(--border))' }} formatter={(value: number) => `${value.toLocaleString()} ETB`} />
-                        <Bar dataKey="revenue" name="Total Revenue" fill="hsl(var(--primary))" radius={[0, 4, 4, 0]} />
-                        </RechartsBarChart>
-                    </ResponsiveContainer>
-                    </CardContent>
-                </Card>
+                    </div>
+                </DashboardCard>
+                <DashboardCard title="Appointment status" description="Confirmed includes rescheduled bookings.">
+                    <StatusBreakdown data={appointmentStatusData} />
+                </DashboardCard>
             </div>
-             <Card className="shadow-lg">
-                <CardHeader>
-                    <CardTitle className="font-headline flex items-center gap-2">
-                        <PieChartIcon className="h-5 w-5" />
-                        Appointment Status
-                    </CardTitle>
-                    <CardDescription>A breakdown of all appointment statuses. "Confirmed" includes rescheduled bookings.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <ResponsiveContainer width="100%" height={300}>
-                       <PieChart>
-                            <Pie
-                                data={appointmentStatusData}
-                                cx="50%"
-                                cy="50%"
-                                labelLine={false}
-                                label={renderCustomizedLabel}
-                                outerRadius={100}
-                                fill="#8884d8"
-                                dataKey="value"
-                                nameKey="name"
-                            >
-                                {appointmentStatusData.map((entry, index) => (
-                                <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                ))}
-                            </Pie>
-                             <Tooltip
-                                contentStyle={{ 
-                                    backgroundColor: 'hsl(var(--background))',
-                                    borderColor: 'hsl(var(--border))'
-                                }}
-                                />
-                            <Legend wrapperStyle={{ fontSize: '14px' }} />
-                        </PieChart>
-                    </ResponsiveContainer>
-                </CardContent>
-            </Card>
-        </div>
+
+            <DashboardCard title="Doctor revenue" description="Revenue from each doctor's paid appointments.">
+                {doctorRevenue.length === 0 ? (
+                    <EmptyState icon={Banknote} title="No revenue yet" description="Paid appointments will show here, by doctor." />
+                ) : (
+                    <div className="h-[300px]">
+                        <ResponsiveContainer width="100%" height="100%" className="h-full">
+                            <BarChart data={doctorRevenue} layout="vertical" maxBarSize={22} margin={{ left: 10, right: 30, top: 5, bottom: 5 }}>
+                                <CartesianGrid horizontal={false} stroke={chartColors.grid} />
+                                <XAxis type="number" tickFormatter={(value: number) => value.toLocaleString()} tick={tick} tickLine={false} axisLine={false} allowDecimals={false} />
+                                <YAxis type="category" dataKey="name" tick={tick} tickLine={false} axisLine={false} width={110} interval={0} />
+                                <Tooltip contentStyle={chartTooltipStyle} cursor={{ fill: 'hsl(43 90% 70% / 0.18)' }} formatter={(value: number) => `${value.toLocaleString()} ETB`} />
+                                <Bar dataKey="revenue" name="Total revenue" fill={chartColors.gold} radius={[0, 4, 4, 0]} />
+                            </BarChart>
+                        </ResponsiveContainer>
+                    </div>
+                )}
+            </DashboardCard>
+        </>
     );
 }

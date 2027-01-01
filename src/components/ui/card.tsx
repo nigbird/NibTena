@@ -9,7 +9,7 @@ const Card = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "rounded-lg border bg-card text-card-foreground shadow-sm",
+      "rounded-2xl border border-black/[0.05] bg-card text-card-foreground shadow-[0_1px_2px_hsl(28_30%_20%/0.06),0_8px_24px_-12px_hsl(28_30%_20%/0.12)]",
       className
     )}
     {...props}
@@ -36,7 +36,7 @@ const CardTitle = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "text-2xl font-semibold leading-none tracking-tight",
+      "font-headline text-xl font-bold leading-tight tracking-tight",
       className
     )}
     {...props}

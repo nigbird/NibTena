@@ -1,8 +1,7 @@
 
 'use client';
 
-import SuperAdminSidebar from '@/components/super-admin-sidebar';
-import SuperAdminHeader from '@/components/super-admin-header';
+import { SuperAdminFrame } from '@/components/super-admin/portal-frame';
 // layout for super-admin
 import { usePathname } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -31,15 +30,5 @@ export default function SuperAdminLayout({
     return <>{children}</>;
   }
   
-  return (
-    <div className="flex min-h-screen w-full">
-      <SuperAdminSidebar />
-      <div className="flex flex-col flex-1 md:ml-[220px] lg:ml-[280px]">
-        <SuperAdminHeader />
-        <main className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6 bg-muted/40">
-          {children}
-        </main>
-      </div>
-    </div>
-  );
+  return <SuperAdminFrame>{children}</SuperAdminFrame>;
 }

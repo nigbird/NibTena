@@ -78,6 +78,7 @@ export async function getMyAppointments(patientId: number) {
             contactEmail: true,
             contactPhone: true,
             status: true,
+            bookingWindow: true,
           }
         }
       },
@@ -137,6 +138,7 @@ async function getMyAppointmentsByPhone(phone: string) {
             contactEmail: true,
             contactPhone: true,
             status: true,
+            bookingWindow: true,
           }
         }
       },

@@ -3,8 +3,8 @@
 
 import { useSession } from 'next-auth/react';
 import { usePathname, useRouter } from 'next/navigation';
-import DoctorPortalSidebar from '@/components/doctor-portal-sidebar';
-import DoctorPortalHeader from '@/components/doctor-portal-header';
+import { DoctorPortalFrame } from '@/components/doctor-portal/portal-frame';
+import { StaffBackdrop, StaffLoading } from '@/components/staff-portal/frame';
 import { DoctorPortalProvider } from '@/components/doctor-portal/doctor-portal-context';
 import type { Doctor, Hospital } from '@/lib/definitions';
 import { useEffect, useState } from 'react';
@@ -72,11 +72,7 @@ export default function DoctorPortalLayout({
   }
 
   if (status === 'loading' || isLoadingData) {
-    return (
-       <div className="flex min-h-screen w-full items-center justify-center">
-        <p>Loading...</p>
-      </div>
-    );
+    return <StaffLoading />;
   }
 
   if (!session || !doctorData.doctor) {
@@ -89,11 +85,9 @@ export default function DoctorPortalLayout({
   if (mustChangePassword) {
     return (
       <DoctorPortalProvider doctor={doctorData.doctor} doctorHospitals={doctorData.doctorHospitals}>
-        <div className="flex min-h-screen w-full bg-muted/40">
-          <main className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6">
-            {children}
-          </main>
-        </div>
+        <StaffBackdrop>
+          <main className="flex flex-col gap-4 p-4 lg:gap-6 lg:p-6">{children}</main>
+        </StaffBackdrop>
       </DoctorPortalProvider>
     );
   }
@@ -103,15 +97,7 @@ export default function DoctorPortalLayout({
       doctor={doctorData.doctor}
       doctorHospitals={doctorData.doctorHospitals}
     >
-      <div className="flex min-h-screen w-full">
-        <DoctorPortalSidebar />
-        <div className="flex flex-col flex-1 md:ml-[220px] lg:ml-[280px]">
-          <DoctorPortalHeader />
-          <main className="flex flex-1 flex-col gap-4 p-4 lg:gap-6 lg:p-6 bg-muted/40">
-            {children}
-          </main>
-        </div>
-      </div>
+      <DoctorPortalFrame>{children}</DoctorPortalFrame>
     </DoctorPortalProvider>
   );
 }

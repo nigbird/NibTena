@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { Stethoscope } from 'lucide-react';
+import { Logo } from '@/components/icons';
 import { BackIcon } from '@/components/patient-portal/nav-icons';
 import BottomNavbar, { navLinksFor, isNavLinkActive } from '@/components/bottom-navbar';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -44,22 +44,6 @@ const getTitleForPath = (path: string) => {
 const isTaskRoute = (path: string) =>
   /^\/user\/doctors\/[^/]+/.test(path) ||
   ['/user/book/', '/user/verify', '/user/pay/', '/user/confirmation/', '/user/profile/setup'].some(prefix => path.startsWith(prefix));
-
-function BrandMark({ light }: { light?: boolean }) {
-  return (
-    <Link href="/user" className="flex items-center gap-2.5">
-      <span
-        className={cn(
-          'flex h-8 w-8 items-center justify-center rounded-xl md:h-9 md:w-9',
-          light ? 'bg-white/10 ring-1 ring-white/20' : 'bg-gradient-to-br from-[hsl(28_31%_46%)] to-[hsl(28_40%_28%)]'
-        )}
-      >
-        <Stethoscope className="h-[18px] w-[18px] text-[hsl(43_90%_75%)] md:h-5 md:w-5" />
-      </span>
-      <span className={cn('font-headline text-base font-bold tracking-tight md:text-lg', light ? 'text-white' : 'text-foreground')}>NibAppointment</span>
-    </Link>
-  );
-}
 
 function DesktopNav({ hasMiniAppSession, light }: { hasMiniAppSession: boolean; light?: boolean }) {
   const pathname = usePathname();
@@ -136,7 +120,9 @@ export default function UserLayoutClient({
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-3 px-4 md:h-16">
           {isHomePage ? (
             <>
-              <BrandMark />
+              <Link href="/user">
+                <Logo />
+              </Link>
             </>
           ) : (
             <>
@@ -152,7 +138,9 @@ export default function UserLayoutClient({
                 </Button>
               )}
               <div className="hidden items-center gap-3 md:flex">
-                <BrandMark />
+                <Link href="/user">
+                  <Logo />
+                </Link>
                 <span aria-hidden className="h-5 w-px bg-border" />
               </div>
               <h1 className="truncate font-headline text-base font-bold tracking-tight text-foreground md:text-base md:font-semibold md:text-muted-foreground">

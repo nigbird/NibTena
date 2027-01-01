@@ -1,13 +1,6 @@
 
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Hospital as HospitalIcon, Users, BriefcaseMedical } from 'lucide-react';
-import Link from 'next/link';
+import { BriefcaseMedical, Hospital as HospitalIcon, Stethoscope, Users } from 'lucide-react';
+import { PageHeading, StatCard } from '@/components/staff-portal/dashboard';
 import { prisma } from '@/lib/prisma';
 import SuperAdminDashboardClient from './SuperAdminDashboardClient';
 import type { Appointment, Doctor, Hospital } from '@prisma/client';
@@ -36,7 +29,7 @@ export default async function SuperAdminDashboard() {
 
   hospitals.forEach(h => {
     hospitalStats[h.id] = {
-        name: h.name.split(' ')[0],
+        name: h.name,
         doctors: h._count.doctors,
         appointments: 0
     }
@@ -64,64 +57,16 @@ export default async function SuperAdminDashboard() {
 
   return (
     <>
-       <div className="mb-4">
-        <h1 className="font-headline text-3xl font-bold tracking-tight">
-          Admin Dashboard
-        </h1>
-        <p className="mt-1 text-lg text-muted-foreground">
-          Global overview of the NibAppointment platform.
-        </p>
+      <PageHeading title="Admin Dashboard" subtitle="Global overview of the NibAppointment platform." />
+
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <StatCard label="Total hospitals" value={hospitals.length} hint="on the platform" icon={HospitalIcon} href="/super-admin/hospitals" />
+        <StatCard label="Total doctors" value={doctorsCount} hint="registered" icon={Stethoscope} />
+        <StatCard label="Total appointments" value={appointments.length} hint="booked system-wide" icon={BriefcaseMedical} />
+        <StatCard label="Total users" value={totalUsers} hint="patients, doctors & admins" icon={Users} />
       </div>
 
-       {/* Stats Cards */}
-      <div className="grid gap-4 md:grid-cols-2 md:gap-8 lg:grid-cols-4">
-        <Link href="/super-admin/hospitals">
-          <Card className="shadow-md hover:bg-muted/50 transition-colors">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Hospitals</CardTitle>
-              <HospitalIcon className="h-5 w-5 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{hospitals.length}</div>
-              <p className="text-xs text-muted-foreground">hospitals on the platform</p>
-            </CardContent>
-          </Card>
-        </Link>
-        <Card className="shadow-md">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Doctors</CardTitle>
-            <Users className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{doctorsCount}</div>
-            <p className="text-xs text-muted-foreground">doctors registered</p>
-          </CardContent>
-        </Card>
-        <Card className="shadow-md">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Appointments</CardTitle>
-            <BriefcaseMedical className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{appointments.length}</div>
-             <p className="text-xs text-muted-foreground">booked system-wide</p>
-          </CardContent>
-        </Card>
-         <Card className="shadow-md">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Users</CardTitle>
-            <Users className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{totalUsers}</div>
-             <p className="text-xs text-muted-foreground">patients, doctors, & admins</p>
-          </CardContent>
-        </Card>
-      </div>
-      
       <SuperAdminDashboardClient chartData={chartData} appointmentStatusData={appointmentStatusData} />
     </>
   );
 }
-
-    

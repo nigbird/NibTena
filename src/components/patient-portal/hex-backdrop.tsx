@@ -57,13 +57,13 @@ function cellsFor({ radius: R, cols, rows, seed, raised }: Tile) {
   return { cells, width: cols * w, height: rows * h, r: R - 3 };
 }
 
-function HexPattern({ tile, className, fade }: { tile: keyof typeof tiles; className?: string; fade: string }) {
+function HexPattern({ tile, className }: { tile: keyof typeof tiles; className?: string }) {
   const id = React.useId().replace(/:/g, '');
   const { cells, width, height, r } = React.useMemo(() => cellsFor(tiles[tile]), [tile]);
   const flat = cells.filter(c => !c.raised);
   const raised = cells.filter(c => c.raised);
   return (
-    <svg className={cn('absolute inset-0 h-full w-full', className)} style={{ maskImage: fade, WebkitMaskImage: fade }}>
+    <svg className={cn('absolute inset-0 h-full w-full', className)}>
       <defs>
         <linearGradient id={`face${id}`} x1="0" y1="0" x2="0.6" y2="1">
           <stop offset="0" stopColor="hsl(40 33% 99.5%)" />
@@ -99,29 +99,15 @@ function HexPattern({ tile, className, fade }: { tile: keyof typeof tiles; class
   );
 }
 
-// The honeycomb grows in from both side edges (high on the left, low on the
-// right) and fades out before the content, so text and cards sit on a plain
-// background.
-const fades = {
-  phone: [
-    'radial-gradient(ellipse 85% 50% at 0% 22%, #000 0%, rgba(0,0,0,0.55) 45%, transparent 100%)',
-    'radial-gradient(ellipse 85% 45% at 100% 82%, #000 0%, rgba(0,0,0,0.5) 45%, transparent 100%)',
-  ].join(', '),
-  desktop: [
-    'radial-gradient(ellipse 42% 80% at 0% 40%, #000 0%, rgba(0,0,0,0.6) 45%, transparent 100%)',
-    'radial-gradient(ellipse 38% 75% at 100% 68%, #000 0%, rgba(0,0,0,0.55) 45%, transparent 100%)',
-  ].join(', '),
-};
-
 /**
- * Page background for the patient portal: fixed behind everything, so it stays
+ * Page background for every portal: fixed behind everything, so it stays
  * put while the content scrolls. Place it once, inside a `relative isolate` root.
  */
 export function HexBackdrop({ className }: { className?: string }) {
   return (
     <div aria-hidden className={cn('pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-background', className)}>
-      <HexPattern tile="phone" fade={fades.phone} className="md:hidden" />
-      <HexPattern tile="desktop" fade={fades.desktop} className="hidden md:block" />
+      <HexPattern tile="phone" className="hex-fade-phone md:hidden" />
+      <HexPattern tile="desktop" className="hex-fade-desktop hidden md:block" />
     </div>
   );
 }

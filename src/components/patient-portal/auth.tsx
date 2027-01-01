@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { formatLocalDigits, toLocalDigits } from '@/lib/phone';
 import { brandFill, type Tone } from './ui';
 
-// Sign-in and verification screens for the patient portal: one simple card
+// Sign-in and verification screens, shared by every portal: one simple card
 // centred on a light honeycomb background, on phones and desktop alike.
 
 export function Stepper({ steps, current }: { steps: readonly string[]; current: number }) {
@@ -56,6 +56,7 @@ export function AuthShell({
   currentStep = 0,
   children,
   footer,
+  className,
 }: {
   icon: LucideIcon;
   tone?: Tone;
@@ -65,10 +66,12 @@ export function AuthShell({
   currentStep?: number;
   children?: React.ReactNode;
   footer?: React.ReactNode;
+  /** Adjusts the height, for pages without the patient portal's header. */
+  className?: string;
 }) {
   return (
-    <div className="relative isolate flex min-h-[calc(100dvh-7.5rem)] items-center justify-center px-4 pb-10 pt-14 md:min-h-[calc(100dvh-4rem)] md:py-16">
-      <div className="relative w-full max-w-[400px] animate-in fade-in-0 slide-in-from-bottom-2 duration-500">
+    <div className={cn('relative isolate flex min-h-[calc(100dvh-7.5rem)] items-center justify-center px-4 pb-10 pt-14 md:min-h-[calc(100dvh-4rem)] md:py-16', className)}>
+      <div className="relative w-full max-w-[400px] animate-in fade-in-0 duration-500">
         {/* The icon sits on the card's top edge. */}
         <span
           className={cn(

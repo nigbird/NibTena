@@ -1,22 +1,16 @@
 'use client';
 
-import { useState, useEffect, useContext, useMemo, useRef } from 'react';
+import { useState, useEffect, useContext, useMemo } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import {
-  Building2,
-  ChevronRight,
-  LayoutGrid,
-  Search,
-} from 'lucide-react';
+import { Building2, CalendarCheck, LayoutGrid, Stethoscope } from 'lucide-react';
 import type { Hospital as HospitalType, Doctor } from '@prisma/client';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
-import { useDebounce } from '@/hooks/use-debounce';
 import { PatientContext } from '@/context/PatientContext';
 import { SpecialtyBadge } from '@/components/patient-portal/specialty-icons';
 import { HeroBackdrop } from '@/components/patient-portal/hero-backdrop';
-import { DoctorRow, HospitalCard, SectionTitle, hideNativeClear, initials, scrollRowClass } from '@/components/patient-portal/ui';
+import { HeroStethoscope } from '@/components/patient-portal/hero-stethoscope';
+import { HomeSearch, type HomeSearchData } from '@/components/patient-portal/home-search';
+import { DoctorRow, HospitalCard, SectionTitle, scrollRowClass } from '@/components/patient-portal/ui';
 
 type PublicHospital = Pick<HospitalType, 'id' | 'name' | 'city' | 'imageUrl'>;
 type PublicDoctor = Pick<Doctor, 'id' | 'name' | 'specialty' | 'imageUrl'>;
@@ -24,175 +18,8 @@ type PublicDoctor = Pick<Doctor, 'id' | 'name' | 'specialty' | 'imageUrl'>;
 type UserHomepageClientProps = {
   topHospitals: PublicHospital[];
   featuredDoctors: PublicDoctor[];
-  allData: { doctors: PublicDoctor[]; hospitals: PublicHospital[]; specialties: string[] };
+  allData: HomeSearchData;
 };
-
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-function Highlight({ text, highlight }: { text: string; highlight: string }) {
-  const term = highlight.trim();
-  if (!term) return <>{text}</>;
-  const parts = text.split(new RegExp(`(${escapeRegExp(term)})`, 'gi'));
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.toLowerCase() === term.toLowerCase() ? (
-          <mark key={i} className="bg-transparent font-bold text-secondary">
-            {part}
-          </mark>
-        ) : (
-          part
-        )
-      )}
-    </>
-  );
-}
-
-function SuggestionGroup({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <li>
-      <p className="px-4 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{title}</p>
-      <ul>{children}</ul>
-    </li>
-  );
-}
-
-function Suggestion({ href, onPick, leading, title, subtitle }: { href: string; onPick: (href: string) => void; leading: React.ReactNode; title: React.ReactNode; subtitle?: string }) {
-  return (
-    <li>
-      <button
-        type="button"
-        onMouseDown={e => e.preventDefault()}
-        onClick={() => onPick(href)}
-        className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted/70 active:bg-muted"
-      >
-        {leading}
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{title}</p>
-          {subtitle && <p className="truncate text-xs text-muted-foreground">{subtitle}</p>}
-        </div>
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" />
-      </button>
-    </li>
-  );
-}
-
-function HomeSearch({ allData }: { allData: UserHomepageClientProps['allData'] }) {
-  const router = useRouter();
-  const [query, setQuery] = useState('');
-  const [open, setOpen] = useState(false);
-  const debounced = useDebounce(query, 150);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const results = useMemo(() => {
-    const q = debounced.trim().toLowerCase();
-    if (!q) return null;
-    return {
-      specialties: allData.specialties.filter(s => s.toLowerCase().includes(q)).slice(0, 4),
-      hospitals: allData.hospitals.filter(h => h.name.toLowerCase().includes(q) || h.city.toLowerCase().includes(q)).slice(0, 4),
-      doctors: allData.doctors.filter(d => d.name.toLowerCase().includes(q)).slice(0, 5),
-    };
-  }, [debounced, allData]);
-
-  const hasResults = !!results && (results.specialties.length + results.hospitals.length + results.doctors.length > 0);
-
-  const pick = (href: string) => {
-    setOpen(false);
-    inputRef.current?.blur();
-    router.push(href);
-  };
-
-  return (
-    <div className="relative">
-      <form
-        role="search"
-        onSubmit={e => {
-          e.preventDefault();
-          if (query.trim()) pick(`/user/search?q=${encodeURIComponent(query.trim())}`);
-        }}
-      >
-        <Search className="pointer-events-none absolute left-4 top-1/2 z-10 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
-        <input
-          ref={inputRef}
-          type="search"
-          enterKeyHint="search"
-          aria-label="Search doctors, hospitals or specialties"
-          placeholder="Doctor, hospital or specialty"
-          value={query}
-          onChange={e => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
-          className={cn(
-            'h-12 w-full rounded-2xl bg-card pl-12 pr-4 text-base text-foreground shadow-lg shadow-[hsl(28_40%_30%/0.10)] outline-none ring-1 ring-black/[0.06] transition-shadow placeholder:text-muted-foreground/70 focus:ring-4 focus:ring-secondary/20 md:h-14',
-            hideNativeClear
-          )}
-        />
-      </form>
-
-      {open && results && (
-        <div className="absolute inset-x-0 z-50 mt-2 overflow-hidden rounded-2xl bg-card text-left text-foreground shadow-2xl ring-1 ring-black/5 animate-in fade-in-0 slide-in-from-top-1">
-          {hasResults ? (
-            <ul className="max-h-[60vh] overflow-y-auto pb-2">
-              {results.specialties.length > 0 && (
-                <SuggestionGroup title="Specialties">
-                  {results.specialties.map(specialty => (
-                    <Suggestion
-                      key={specialty}
-                      href={`/user/doctors?specialty=${encodeURIComponent(specialty)}`}
-                      onPick={pick}
-                      leading={<SpecialtyBadge specialty={specialty} className="h-9 w-9 rounded-xl" iconClassName="h-[18px] w-[18px]" />}
-                      title={<Highlight text={specialty} highlight={debounced} />}
-                    />
-                  ))}
-                </SuggestionGroup>
-              )}
-              {results.hospitals.length > 0 && (
-                <SuggestionGroup title="Hospitals">
-                  {results.hospitals.map(hospital => (
-                    <Suggestion
-                      key={hospital.id}
-                      href={`/user/hospitals/${hospital.id}`}
-                      onPick={pick}
-                      leading={<span className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary/10 text-secondary"><Building2 className="h-4 w-4" /></span>}
-                      title={<Highlight text={hospital.name} highlight={debounced} />}
-                      subtitle={hospital.city}
-                    />
-                  ))}
-                </SuggestionGroup>
-              )}
-              {results.doctors.length > 0 && (
-                <SuggestionGroup title="Doctors">
-                  {results.doctors.map(doctor => (
-                    <Suggestion
-                      key={doctor.id}
-                      href={`/user/doctors/${doctor.id}`}
-                      onPick={pick}
-                      leading={
-                        <Avatar className="h-9 w-9 rounded-xl">
-                          {doctor.imageUrl && <AvatarImage src={doctor.imageUrl} alt="" className="object-cover" />}
-                          <AvatarFallback className="rounded-xl bg-secondary/10 text-xs font-bold text-secondary">{initials(doctor.name)}</AvatarFallback>
-                        </Avatar>
-                      }
-                      title={<Highlight text={doctor.name} highlight={debounced} />}
-                      subtitle={doctor.specialty}
-                    />
-                  ))}
-                </SuggestionGroup>
-              )}
-            </ul>
-          ) : (
-            <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-              Nothing matches &ldquo;{debounced}&rdquo;. Try a doctor&apos;s name, a hospital or a specialty.
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
 export default function UserHomepageClient({ topHospitals, featuredDoctors, allData }: UserHomepageClientProps) {
   const { patient } = useContext(PatientContext);
@@ -212,22 +39,47 @@ export default function UserHomepageClient({ topHospitals, featuredDoctors, allD
   // Rows of four on phones, counting the "All" tile: 3 or 7 specialties.
   const mobileSpecialtyCount = specialties.length >= 7 ? 7 : specialties.length >= 3 ? 3 : specialties.length;
 
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  const heroLinks = [
+    { href: '/user/doctors', icon: Stethoscope, label: count(allData.doctors.length, 'doctor') },
+    { href: '/user/hospitals', icon: Building2, label: count(allData.hospitals.length, 'hospital') },
+    { href: '/user/appointments', icon: CalendarCheck, label: 'My bookings' },
+  ];
+
   return (
     <div className="flex flex-col">
-      {/* Hero: sits under the transparent header; light honeycomb, and search first. */}
-      <section className="relative isolate -mt-14 rounded-b-[28px] pb-7 pt-[4.5rem] md:-mt-16 md:rounded-b-[40px] md:pb-14 md:pt-28">
+      {/* Hero: sits under the transparent header; above the sections below, so search results open over them. */}
+      <section className="relative isolate z-20 -mt-14 overflow-x-clip rounded-b-[28px] pb-[clamp(3.5rem,15.5vw,5rem)] pt-[4.5rem] md:-mt-16 md:rounded-b-[40px] md:pb-12 md:pt-28 xl:pt-32">
         <HeroBackdrop className="rounded-b-[28px] md:rounded-b-[40px]" />
         <div className="mx-auto max-w-2xl px-4 md:text-center">
-          <h1 className="font-headline text-2xl font-bold leading-tight tracking-tight text-[hsl(28_45%_16%)] md:text-5xl">
+          <h1
+            className={cn(
+              'font-headline text-2xl font-bold leading-tight tracking-tight text-[hsl(28_45%_16%)] md:text-5xl md:leading-[1.1]',
+              !firstName && 'xl:text-6xl xl:leading-[1.1]'
+            )}
+          >
             {firstName ? <>Hi {firstName},<br className="md:hidden" /> </> : null}
             <span className="bg-gradient-to-r from-[hsl(28_45%_34%)] to-[hsl(36_75%_42%)] bg-clip-text text-transparent">
               {firstName ? 'how can we help?' : 'Find the right doctor'}
             </span>
           </h1>
           <p className="mt-1.5 text-sm text-[hsl(28_20%_35%)] md:mt-3 md:text-lg">Book trusted doctors and hospitals in minutes.</p>
-          <div className="mt-4 md:mt-8">
-            <HomeSearch allData={allData} />
+          <div className="relative mt-4 md:mt-8">
+            <HeroStethoscope />
+            <HomeSearch data={allData} />
           </div>
+          {/* Phones have these in the tab bar. */}
+          <nav aria-label="Shortcuts" className="mt-8 hidden justify-center gap-2.5 md:flex">
+            {heroLinks.map(({ href, icon: Icon, label }) => (
+              <Link
+                key={href}
+                href={href}
+                className="flex h-10 items-center gap-2 rounded-full bg-white/60 px-4 text-sm font-semibold text-[hsl(28_40%_24%)] shadow-[inset_0_1px_0_#fff,0_6px_16px_-8px_hsl(30_55%_20%/0.35)] ring-1 ring-[hsl(38_60%_70%/0.35)] backdrop-blur-[6px] transition-colors hover:bg-white"
+              >
+                <Icon className="h-4 w-4 text-[hsl(34_75%_40%)]" /> {label}
+              </Link>
+            ))}
+          </nav>
         </div>
       </section>
 
@@ -272,7 +124,7 @@ export default function UserHomepageClient({ topHospitals, featuredDoctors, allD
 
         {topHospitals.length > 0 && (
           <section className="space-y-4">
-            <SectionTitle title="Popular hospitals" href="/user/hospitals" />
+            <SectionTitle title="Hospitals" href="/user/hospitals" />
             <div className={cn(scrollRowClass, 'gap-3 md:mx-0 md:grid md:grid-cols-3 md:gap-4 md:overflow-visible md:px-0')}>
               {topHospitals.map((hospital, i) => (
                 <div

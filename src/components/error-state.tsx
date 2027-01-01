@@ -25,12 +25,12 @@ export function ErrorState({
 
   return (
     <div className="flex flex-1 items-center justify-center p-6">
-      <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-lg border bg-background p-8 text-center shadow-sm">
+      <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-3xl border border-black/[0.05] bg-card p-8 text-center shadow-[0_8px_24px_-12px_hsl(28_30%_20%/0.18)]">
         <div className="flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10">
           <AlertTriangle className="h-6 w-6 text-destructive" />
         </div>
         <div className="space-y-1">
-          <h2 className="text-lg font-semibold">{title}</h2>
+          <h2 className="font-headline text-lg font-semibold">{title}</h2>
           <p className="text-sm text-muted-foreground">
             An unexpected error occurred. You can try again, or come back to this later.
           </p>

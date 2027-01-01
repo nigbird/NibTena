@@ -1,4 +1,3 @@
-
 'use client';
 
 import { useContext } from 'react';
@@ -10,8 +9,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { DoctorPortalContext } from './doctor-portal-context';
-import { Hospital } from 'lucide-react';
 
+/** Lets a doctor who works at several hospitals choose which one to see. */
 export default function HospitalSwitcher() {
   const { doctorHospitals, activeHospitalId, setActiveHospitalId, doctor } = useContext(DoctorPortalContext);
 
@@ -20,23 +19,17 @@ export default function HospitalSwitcher() {
   }
 
   return (
-    <div className="flex items-center gap-2">
-       <Hospital className="h-5 w-5 text-muted-foreground" />
-        <Select
-            value={activeHospitalId?.toString()}
-            onValueChange={(value) => setActiveHospitalId(Number(value))}
-        >
-            <SelectTrigger className="w-[180px] h-9 border-muted-foreground/50">
-                <SelectValue placeholder="Select Hospital" />
-            </SelectTrigger>
-            <SelectContent>
-                {doctorHospitals.map((hospital) => (
-                <SelectItem key={hospital.id} value={hospital.id.toString()}>
-                    {hospital.name}
-                </SelectItem>
-                ))}
-            </SelectContent>
-        </Select>
-    </div>
+    <Select value={activeHospitalId?.toString()} onValueChange={value => setActiveHospitalId(Number(value))}>
+      <SelectTrigger aria-label="Hospital" className="h-9 w-[132px] rounded-full bg-card md:h-11 md:w-full md:rounded-2xl">
+        <SelectValue placeholder="Select hospital" />
+      </SelectTrigger>
+      <SelectContent>
+        {doctorHospitals.map(hospital => (
+          <SelectItem key={hospital.id} value={hospital.id.toString()}>
+            {hospital.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

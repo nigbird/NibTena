@@ -3,9 +3,10 @@ import { cn } from '@/lib/utils';
 
 /*
  * Home hero background: a cream wash with layered gold hexagons clustered on
- * the right, large overlapping filled ones where it is dense and outlines and
- * small ones where it thins out. Shapes come from a fixed seed, so the server
- * and the browser always draw the same picture.
+ * the right (large overlapping filled ones where it is dense, outlines and
+ * small ones where it thins out). Filled ones are lit tiles: a bright top-left
+ * edge and a soft shadow. Shapes come from a fixed seed, so the server and the
+ * browser always draw the same picture.
  */
 
 type Density = (x: number, y: number) => number; // x, y in 0..1; returns 0..1
@@ -92,9 +93,9 @@ const topClear = (y: number, edge: number) => (y < edge ? (edge - y) * 6 : 0);
 
 const layouts = {
   /** Desktop: packed on the right, clear of the centred heading. */
-  desktop: { width: 1440, height: 420, radius: 54, seed: 3, density: (x: number, y: number) => (x - 0.66) * 2.8 - topClear(y, 0.4) },
-  /** Phone: a cluster in the top-right corner. */
-  phone: { width: 420, height: 320, radius: 34, seed: 5, density: (x: number, y: number) => 1.05 - Math.hypot(1 - x, (y - 0.5) * 0.9) * 1.8 - topClear(y, 0.32) },
+  desktop: { width: 1440, height: 450, radius: 54, seed: 3, density: (x: number, y: number) => (x - 0.66) * 2.8 - topClear(y, 0.4) },
+  /** Phone: a cluster in the top-right corner, thinning out before the stethoscope's tube below. */
+  phone: { width: 420, height: 320, radius: 34, seed: 5, density: (x: number, y: number) => 1.05 - Math.hypot(1 - x, (y - 0.38) * 1.7) * 1.8 - topClear(y, 0.32) },
 } satisfies Record<string, Layout>;
 
 const shapeCache = new Map<keyof typeof layouts, Shape[]>();
@@ -119,10 +120,27 @@ function HexLayer({ layout, className }: { layout: keyof typeof layouts; classNa
             <stop offset="1" stopColor={to} />
           </linearGradient>
         ))}
+        <linearGradient id={`edge${id}`} x1="0" y1="0" x2="0.8" y2="1">
+          <stop offset="0" stopColor="#fff" stopOpacity="0.95" />
+          <stop offset="0.5" stopColor="#fff" stopOpacity="0.25" />
+          <stop offset="1" stopColor="hsl(34 70% 45%)" stopOpacity="0.25" />
+        </linearGradient>
+        <filter id={`drop${id}`} x="-30%" y="-30%" width="160%" height="170%">
+          <feDropShadow dx="3" dy="9" stdDeviation="8" floodColor="hsl(32 65% 32%)" floodOpacity="0.22" />
+        </filter>
       </defs>
       {shapesFor(layout).map((s, i) =>
         s.kind === 'fill' ? (
-          <polygon key={i} points={hexPoints(s.cx, s.cy, s.r)} fill={`url(#hx${id}-${s.tone})`} opacity={s.opacity.toFixed(2)} />
+          <polygon
+            key={i}
+            points={hexPoints(s.cx, s.cy, s.r)}
+            fill={`url(#hx${id}-${s.tone})`}
+            stroke={`url(#edge${id})`}
+            strokeWidth={1.5}
+            strokeLinejoin="round"
+            filter={`url(#drop${id})`}
+            opacity={s.opacity.toFixed(2)}
+          />
         ) : (
           <polygon
             key={i}
@@ -145,8 +163,11 @@ export function HeroBackdrop({ className }: { className?: string }) {
     <div aria-hidden className={cn('pointer-events-none absolute inset-0 -z-10 overflow-hidden', className)}>
       <div className="absolute inset-0 bg-gradient-to-br from-[hsl(42_70%_97%)] via-[hsl(40_60%_94%)] to-[hsl(36_50%_89%)]" />
       <div className="absolute -right-24 -top-40 h-[28rem] w-[28rem] rounded-full bg-[hsl(44_95%_72%/0.35)] blur-3xl" />
+      <div className="absolute -bottom-40 -left-24 hidden h-[24rem] w-[24rem] rounded-full bg-[hsl(44_95%_72%/0.25)] blur-3xl xl:block" />
+      {/* A pool of light behind the heading and search. */}
+      <div className="absolute inset-0 hidden bg-[radial-gradient(ellipse_46%_60%_at_50%_45%,rgba(255,255,255,0.85),transparent)] md:block" />
       <HexLayer layout="phone" className="md:hidden" />
-      <HexLayer layout="desktop" className="hidden md:block" />
+      <HexLayer layout="desktop" className="hidden md:left-[20%] md:block xl:left-0" />
     </div>
   );
 }

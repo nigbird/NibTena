@@ -1,16 +1,9 @@
 
 import { getVerifiedUser } from '@/lib/permissions';
 import { redirect } from 'next/navigation';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Calendar, Users, CalendarCheck2 } from 'lucide-react';
-import Link from 'next/link';
+import { Calendar, CalendarCheck2, Users } from 'lucide-react';
+import { EmptyState, StatusPill } from '@/components/patient-portal/ui';
+import { DashboardCard, PageHeading, StatCard } from '@/components/staff-portal/dashboard';
 import { prisma } from '@/lib/prisma';
 import { format } from 'date-fns';
 
@@ -57,89 +50,43 @@ export default async function DoctorPortalPage() {
     .sort((a,b) => a.appointmentSlot.localeCompare(b.appointmentSlot));
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight font-headline">
-            Welcome, {doctor?.name}
-          </h1>
-          <p className="mt-1 text-lg text-muted-foreground">
-            Here's a summary of your day.
-          </p>
-        </div>
-      </div>
-      
-      {/* Stats Cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        <Link href="/doctor-portal/appointments">
-          <Card className="shadow-md hover:bg-muted/50 transition-colors h-full">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Today's Appointments</CardTitle>
-              <Calendar className="h-5 w-5 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{stats.todays}</div>
-              <p className="text-xs text-muted-foreground">appointments scheduled for today</p>
-            </CardContent>
-          </Card>
-        </Link>
-        <Link href="/doctor-portal/appointments">
-          <Card className="shadow-md hover:bg-muted/50 transition-colors h-full">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Upcoming</CardTitle>
-              <CalendarCheck2 className="h-5 w-5 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{stats.upcoming}</div>
-              <p className="text-xs text-muted-foreground">confirmed & rescheduled</p>
-            </CardContent>
-          </Card>
-        </Link>
-         <Card className="shadow-md">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Patients</CardTitle>
-            <Users className="h-5 w-5 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{stats.totalPatients}</div>
-            <p className="text-xs text-muted-foreground">in your appointment history</p>
-          </CardContent>
-        </Card>
+    <>
+      <PageHeading title={`Welcome, ${doctor?.name ?? 'Doctor'}`} subtitle="Here's a summary of your day." />
+
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+        <StatCard label="Today's appointments" value={stats.todays} hint="scheduled for today" icon={Calendar} href="/doctor-portal/appointments" />
+        <StatCard label="Total upcoming" value={stats.upcoming} hint="confirmed & rescheduled" icon={CalendarCheck2} href="/doctor-portal/appointments" />
+        <StatCard className="col-span-2 lg:col-span-1" label="Total patients" value={stats.totalPatients} hint="in your appointment history" icon={Users} />
       </div>
 
-        <Card>
-            <CardHeader>
-                <CardTitle className="font-headline">Today's Schedule</CardTitle>
-                <CardDescription>Your upcoming appointments for today.</CardDescription>
-            </CardHeader>
-            <CardContent>
-                 {todaysUpcomingAppointments.length > 0 ? (
-                    <div className="space-y-4">
-                    {todaysUpcomingAppointments.map((appointment) => (
-                        <div key={appointment.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/50 border">
-                             <div className="flex items-center gap-4">
-                                <div className="flex flex-col items-center justify-center p-2 rounded-md bg-background w-20">
-                                    <span className="text-lg font-bold">{appointment.appointmentSlot.split(' ')[0]}</span>
-                                    <span className="text-xs text-muted-foreground">{appointment.appointmentSlot.split(' ')[1]}</span>
-                                </div>
-                                <div>
-                                    <p className="font-semibold">{appointment.patient.name}</p>
-                                    <p className="text-sm text-muted-foreground">Age: {appointment.patient.age}, {appointment.patient.gender}</p>
-                                </div>
-                             </div>
-                             <Badge variant={appointment.status === 'rescheduled' ? 'secondary' : 'default'}>{appointment.status}</Badge>
-                        </div>
-                    ))}
-                    </div>
-                ) : (
-                    <div className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-muted-foreground/30 p-12 text-center">
-                        <Calendar className="mx-auto h-12 w-12 text-muted-foreground" />
-                        <h3 className="mt-4 text-xl font-semibold font-headline">No appointments scheduled for today</h3>
-                        <p className="mt-2 text-sm text-muted-foreground">Your schedule is clear. Enjoy your day!</p>
-                    </div>
-                )}
-            </CardContent>
-        </Card>
-    </div>
+      <DashboardCard title="Today's schedule" description="Your upcoming appointments for today.">
+        {todaysUpcomingAppointments.length > 0 ? (
+          <ul className="space-y-3">
+            {todaysUpcomingAppointments.map(appointment => {
+              const [time, period] = appointment.appointmentSlot.split(' ');
+              return (
+                <li key={appointment.id} className="flex items-center gap-4 rounded-2xl bg-background/70 p-3 ring-1 ring-black/[0.05]">
+                  <div className="flex w-[72px] shrink-0 flex-col items-center justify-center rounded-xl bg-[hsl(43_90%_70%/0.3)] py-2 text-[hsl(28_45%_16%)]">
+                    <span className="font-headline text-lg font-bold leading-tight">{time}</span>
+                    {period && <span className="text-xs">{period}</span>}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold">{appointment.patient.name}</p>
+                    <p className="truncate text-sm text-muted-foreground">
+                      Age {appointment.patient.age}, {appointment.patient.gender}
+                    </p>
+                  </div>
+                  <StatusPill tone={appointment.status === 'rescheduled' ? 'muted' : 'brand'} className="capitalize">
+                    {appointment.status}
+                  </StatusPill>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <EmptyState icon={Calendar} title="No appointments today" description="Your schedule is clear. Enjoy your day!" />
+        )}
+      </DashboardCard>
+    </>
   );
 }

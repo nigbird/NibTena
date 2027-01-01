@@ -281,7 +281,7 @@ function RoleManagementTab({ roles, permissions, onCreateRole, onEditRole, onDel
                                         onClick={() => setSelectedRoleId(role.id)}
                                         className={cn(
                                           'w-full text-left p-3 rounded-lg border transition-colors',
-                                          selectedRoleId === role.id ? 'bg-accent text-accent-foreground ring-2 ring-accent' : 'hover:bg-muted/50'
+                                          selectedRoleId === role.id ? 'bg-accent text-accent-foreground ring-2 ring-[hsl(40_80%_58%)]' : 'hover:bg-muted/50'
                                         )}
                                     >
                                         <div className="flex justify-between items-center">

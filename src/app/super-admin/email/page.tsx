@@ -87,7 +87,7 @@ export default function GlobalEmailSettingsPage() {
 
         if (settings.length === 0) {
             return (
-                 <div className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-muted-foreground/30 p-12 text-center">
+                 <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-muted-foreground/30 bg-card p-12 text-center">
                     <Mail className="mx-auto h-12 w-12 text-muted-foreground" />
                     <h3 className="mt-4 text-xl font-semibold font-headline">No Global Emails</h3>
                     <p className="mt-2 text-sm text-muted-foreground">Click "Add Global Email" to create the first one.</p>

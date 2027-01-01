@@ -1,96 +1,64 @@
 'use client';
 
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { LineChart, PieChart as PieChartIcon } from 'lucide-react';
-
-const COLORS = ['hsl(var(--accent))', 'hsl(var(--primary))', 'hsl(var(--destructive))'];
-
-const RADIAN = Math.PI / 180;
-const renderCustomizedLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent }: any) => {
-  const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
-  const x = cx + radius * Math.cos(-midAngle * RADIAN);
-  const y = cy + radius * Math.sin(-midAngle * RADIAN);
-
-  return (
-    <text x={x} y={y} fill="white" textAnchor="middle" dominantBaseline="central" className="text-xs font-bold">
-      {`${(percent * 100).toFixed(0)}%`}
-    </text>
-  );
-};
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Hospital } from 'lucide-react';
+import { EmptyState } from '@/components/patient-portal/ui';
+import { DashboardCard, StatusBreakdown, chartColors, chartTooltipStyle } from '@/components/staff-portal/dashboard';
+import { cn } from '@/lib/utils';
 
 interface SuperAdminDashboardClientProps {
-    chartData: { name: string; doctors: number; appointments: number; }[];
-    appointmentStatusData: { name: string; value: number }[];
+  chartData: { name: string; doctors: number; appointments: number }[];
+  appointmentStatusData: { name: string; value: number }[];
 }
 
+const tick = { fontSize: 11, fill: chartColors.text };
+
+/** First word of a hospital's name, short enough to fit under its bars. */
+const shortName = (name: string) => {
+  const first = name.split(' ')[0];
+  return first.length > 9 ? `${first.slice(0, 8)}…` : first;
+};
+
 export default function SuperAdminDashboardClient({ chartData, appointmentStatusData }: SuperAdminDashboardClientProps) {
-    return (
-        <div className="grid gap-4 md:grid-cols-2">
-            <Card className="shadow-lg">
-                <CardHeader>
-                    <CardTitle className="font-headline flex items-center gap-2">
-                        <LineChart className="h-5 w-5" />
-                        Hospital Activity
-                    </CardTitle>
-                    <CardDescription>A summary of doctors and appointments per hospital.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <ResponsiveContainer width="100%" height={300}>
-                        <BarChart data={chartData} margin={{ top: 5, right: 20, left: -10, bottom: 5 }}>
-                            <CartesianGrid strokeDasharray="3 3" />
-                            <XAxis dataKey="name" fontSize={12} tickLine={false} axisLine={false} />
-                            <YAxis fontSize={12} tickLine={false} axisLine={false} />
-                            <Tooltip
-                                contentStyle={{ 
-                                backgroundColor: 'hsl(var(--background))',
-                                borderColor: 'hsl(var(--border))'
-                                }}
-                            />
-                            <Legend wrapperStyle={{ fontSize: '14px' }} />
-                            <Bar dataKey="doctors" fill="hsl(var(--secondary))" name="Doctors" radius={[4, 4, 0, 0]} />
-                            <Bar dataKey="appointments" fill="hsl(var(--primary))" name="Appointments" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                    </ResponsiveContainer>
-                </CardContent>
-            </Card>
-            <Card className="shadow-lg">
-                <CardHeader>
-                    <CardTitle className="font-headline flex items-center gap-2">
-                        <PieChartIcon className="h-5 w-5" />
-                        Overall Appointment Status
-                    </CardTitle>
-                    <CardDescription>A platform-wide breakdown of all appointment statuses. "Confirmed" includes rescheduled bookings.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <ResponsiveContainer width="100%" height={300}>
-                        <PieChart>
-                            <Pie
-                                data={appointmentStatusData}
-                                cx="50%"
-                                cy="50%"
-                                labelLine={false}
-                                label={renderCustomizedLabel}
-                                outerRadius={100}
-                                fill="#8884d8"
-                                dataKey="value"
-                                nameKey="name"
-                            >
-                                {appointmentStatusData.map((entry, index) => (
-                                <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                ))}
-                            </Pie>
-                            <Tooltip
-                                contentStyle={{ 
-                                    backgroundColor: 'hsl(var(--background))',
-                                    borderColor: 'hsl(var(--border))'
-                                }}
-                            />
-                            <Legend wrapperStyle={{ fontSize: '14px' }} />
-                        </PieChart>
-                    </ResponsiveContainer>
-                </CardContent>
-            </Card>
-        </div>
-    );
+  return (
+    <div className="grid gap-4 lg:gap-6 xl:grid-cols-3">
+      <DashboardCard
+        title="Hospital activity"
+        description="Doctors and appointments at each hospital."
+        className="xl:col-span-2"
+      >
+        {chartData.length === 0 ? (
+          <EmptyState icon={Hospital} title="No hospitals yet" description="Activity shows here once a hospital is added." />
+        ) : (
+          // With many hospitals the chart scrolls sideways on phones, so every name stays readable.
+          <div className="-mx-1 overflow-x-auto px-1">
+            <div className={cn('h-[300px]', chartData.length > 5 && 'min-w-[620px]')}>
+              <ResponsiveContainer width="100%" height="100%" className="h-full">
+                <BarChart data={chartData} barGap={2} maxBarSize={20} margin={{ top: 5, right: 20, left: -18, bottom: 0 }}>
+                  <CartesianGrid vertical={false} stroke={chartColors.grid} />
+                  <XAxis dataKey="name" tickFormatter={shortName} tick={tick} tickLine={false} axisLine={false} interval={0} />
+                  <YAxis tick={tick} tickLine={false} axisLine={false} allowDecimals={false} />
+                  <Tooltip contentStyle={chartTooltipStyle} cursor={{ fill: 'hsl(43 90% 70% / 0.18)' }} />
+                  <Legend
+                    verticalAlign="top"
+                    align="left"
+                    iconType="circle"
+                    iconSize={9}
+                    height={36}
+                    wrapperStyle={{ paddingLeft: 18 }}
+                    formatter={value => <span className="text-sm text-foreground">{value}</span>}
+                  />
+                  <Bar dataKey="doctors" name="Doctors" fill={chartColors.brown} radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="appointments" name="Appointments" fill={chartColors.gold} radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        )}
+      </DashboardCard>
+      <DashboardCard title="Appointment status" description="Across the platform. Confirmed includes rescheduled bookings.">
+        <StatusBreakdown data={appointmentStatusData} />
+      </DashboardCard>
+    </div>
+  );
 }

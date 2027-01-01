@@ -1,14 +1,6 @@
 
 import { getVerifiedUser } from '@/lib/permissions';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Users, Calendar, BriefcaseMedical } from 'lucide-react';
-import Link from 'next/link';
+import { PageHeading } from '@/components/staff-portal/dashboard';
 import { prisma } from '@/lib/prisma';
 import { format, startOfDay, endOfDay } from 'date-fns';
 import { HospitalAdminDashboardClient } from '@/components/hospital-admin/HospitalAdminDashboardClient';
@@ -89,11 +81,6 @@ export default async function HospitalAdminDashboard() {
     (appointment) => format(new Date(appointment.appointmentDate), 'yyyy-MM-dd') === format(today, 'yyyy-MM-dd')
   );
 
-  const chartData = doctors.map(doctor => ({
-    name: doctor.name.replace('Dr. ', ''),
-    appointments: appointments.filter(a => a.doctor && a.doctorId === doctor.id).length
-  }));
-
   const statusCounts = {
     'Confirmed': appointments.filter(a => a.status === 'confirmed' || a.status === 'rescheduled').length,
     'Completed': appointments.filter(a => a.status === 'completed').length,
@@ -108,61 +95,14 @@ export default async function HospitalAdminDashboard() {
 
   return (
     <>
-       <div className="mb-4">
-        <h1 className="font-headline text-3xl font-bold tracking-tight">
-          Dashboard
-        </h1>
-        <p className="mt-1 text-lg text-muted-foreground">
-          An overview of {hospital?.name}.
-        </p>
-      </div>
+      <PageHeading title="Dashboard" subtitle={`An overview of ${hospital.name}.`} />
 
-       {/* Stats Cards */}
-      <div className="grid gap-4 md:grid-cols-2 md:gap-8 lg:grid-cols-3">
-        <Link href="/hospital-admin/doctors">
-          <Card className="shadow-md hover:bg-muted/50 transition-colors h-full">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Doctors</CardTitle>
-              <Users className="h-5 w-5 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{doctors.length}</div>
-              <p className="text-xs text-muted-foreground">doctors currently active</p>
-            </CardContent>
-          </Card>
-        </Link>
-        <Link href="/hospital-admin/appointments">
-          <Card className="shadow-md hover:bg-muted/50 transition-colors h-full">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Appointments</CardTitle>
-              <BriefcaseMedical className="h-5 w-5 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{appointments.length}</div>
-              <p className="text-xs text-muted-foreground">upcoming and past</p>
-            </CardContent>
-          </Card>
-        </Link>
-        <Link href="/hospital-admin/queue">
-          <Card className="shadow-md hover:bg-muted/50 transition-colors h-full">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Today's Appointments</CardTitle>
-              <Calendar className="h-5 w-5 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{todaysAppointments.length}</div>
-             <p className="text-xs text-muted-foreground">scheduled for today</p>
-            </CardContent>
-          </Card>
-        </Link>
-      </div>
-      
       <HospitalAdminDashboardClient
         initialReportData={{
             appointments: appointments,
             doctors: doctors,
         }}
-        chartData={chartData}
+        todaysCount={todaysAppointments.length}
         appointmentStatusData={appointmentStatusData}
       />
     </>

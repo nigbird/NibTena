@@ -21,6 +21,7 @@ import {
   yagoutReturnUrls,
   type YagoutConfig,
 } from '@/lib/yagout-client';
+import { yagoutCallLogger, yagoutLogSelect } from '@/lib/yagout-log';
 import { YAGOUT_CURRENCY } from '@/lib/yagout-outcome';
 import { syncYagoutPayment } from '@/lib/yagout-settlement';
 import { hasEarlierSlotHolder, paymentHoldMinutes } from '@/lib/appointment-hold';
@@ -99,7 +100,7 @@ async function raiseYagoutPayment(input: {
       orderNo,
       paymentExpiresAt,
     },
-    select: { id: true, doctorId: true, hospitalId: true, appointmentDate: true, appointmentSlot: true, createdAt: true },
+    select: { ...yagoutLogSelect, doctorId: true, appointmentDate: true, appointmentSlot: true, createdAt: true },
   });
 
   if (await hasEarlierSlotHolder(appointment)) {
@@ -118,7 +119,7 @@ async function raiseYagoutPayment(input: {
       description: 'Medical appointment',
       customerPhone: input.paymentMobile,
       ...yagoutReturnUrls(root, orderNo),
-    });
+    }, yagoutCallLogger({ ...appointment, paymentRequest: { amount } }, input.config));
     if (session.requestId !== orderNo || !isYagoutCheckoutUrl(session.checkoutUrl)) {
       throw new Error(`YagoutPay returned an unusable session (status ${session.status})`);
     }

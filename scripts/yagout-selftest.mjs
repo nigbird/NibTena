@@ -1,6 +1,6 @@
 /**
- * Checks the YagoutPay client, webhook verification and outcome rules against a
- * fake API. Needs no database, keys or network:
+ * Checks the YagoutPay client, webhook verification, outcome rules and central
+ * log against a fake API. Needs no database, keys or network:
  *
  *   node scripts/yagout-selftest.mjs
  *
@@ -21,6 +21,7 @@ import {
   yagoutModeOf,
   YagoutApiError,
 } from "../src/lib/yagout-api.ts"
+import { logYagoutWebhook, maskYagoutSecrets, yagoutCallLogger } from "../src/lib/yagout-log.ts"
 import { yagoutOutcome } from "../src/lib/yagout-outcome.ts"
 import { verifyYagoutWebhook } from "../src/lib/yagout-webhook.ts"
 
@@ -139,6 +140,89 @@ await test("outcome rules", () => {
   assert.equal(outcome({ status: "expired" }).kind, "expired")
   for (const status of ["open", "pending", "something_new"]) assert.equal(outcome({ status }).kind, "waiting")
 })
+
+// Extra fields stand in for a query that reads too much: none may reach the log.
+const appointment = {
+  id: "a1", orderNo: "refabc", hospitalId: 7, paymentRequest: { amount: "250.00", checkoutUrl: "https://x" },
+  hospital: { name: "Test Hospital" }, patient: { phone: "251912345678", name: "Private Name" },
+  symptoms: "private-symptoms", doctor: { name: "Private Doctor", specialty: "private-specialty" },
+}
+const secretKeys = (n) => ({ publishableKey: `yp_pk_test_log${n}`, secretKey: `yp_sk_test_0123456789abcdef${n}` })
+const LOG_URL = "http://log.test:3001/api/ingest"
+
+/** Routes central-log requests to `onLog` and everything else to the fake YagoutPay. */
+function fakeLog(onLog, handler) {
+  fakeApi(handler)
+  const gateway = globalThis.fetch
+  const logs = []
+  globalThis.fetch = (url, init) => {
+    if (url !== LOG_URL) return gateway(url, init)
+    logs.push({ ...init, json: JSON.parse(init.body) })
+    return onLog(init)
+  }
+  return logs
+}
+
+process.env.YAGOUT_LOG_BASE_URL = LOG_URL
+process.env.YAGOUT_LOG_API_KEY = "log-key"
+delete process.env.SYSTEM_NAME
+const warn = console.warn
+console.warn = () => {}
+
+await test("central log: each step is sent under one reference, without secrets or medical details", async () => {
+  const logs = fakeLog(async () => json(200, { success: true }), () => json(201, { success: true, data: session() }))
+  const credentials = secretKeys("a")
+  const observe = yagoutCallLogger(appointment, credentials)
+  await createYagoutSession(credentials, { requestId: "refabc", amount: 250, ...urls }, observe)
+  await getYagoutSession(credentials, "refabc", observe)
+  logYagoutWebhook(appointment, credentials, { type: "payment.succeeded", data: { requestId: "refabc" } })
+  assert.deepEqual(logs.map((l) => l.json.eventType), ["YAGOUT_AUTH", "YAGOUT_CHECKOUT", "YAGOUT_BY_REQUEST", "YAGOUT_WEBHOOK"])
+  for (const log of logs) {
+    assert.equal(log.headers["x-api-key"], "log-key")
+    const { sourceSystem, sourceSystemRef, gateway, sourceContext } = log.json
+    assert.deepEqual([sourceSystem, sourceSystemRef, gateway.orderNo, gateway.amount, gateway.merchantId],
+      ["nib-appointment", "refabc", "refabc", "250.00", credentials.publishableKey])
+    assert.deepEqual(sourceContext, { appointmentId: "a1", hospitalId: 7, hospitalName: "Test Hospital", customerPhone: "251912345678" })
+    assert.doesNotMatch(log.body, /yp_sk_test_0123456789abcdef|"tok1"|Bearer tok|private/i)
+  }
+  assert.match(logs[0].json.gateway.rawRequest.client_secret, /^yp_sk_te\.\.\./)
+  assert.deepEqual([logs[1].json.httpStatus, logs[1].json.gateway.status, logs[1].json.gateway.ref], [201, "open", "cs_1"])
+})
+
+await test("central log: failed calls are sent too", async () => {
+  const logs = fakeLog(async () => json(200, {}), () => json(500, { error: "server_error", message: "boom" }))
+  const credentials = secretKeys("b")
+  await assert.rejects(getYagoutSession(credentials, "refabc", yagoutCallLogger(appointment, credentials)), { httpStatus: 500 })
+  const { httpStatus, gateway } = logs.at(-1).json
+  assert.deepEqual([httpStatus, gateway.status, gateway.resMessage], [500, undefined, "boom"])
+})
+
+await test("central log: hanging, offline, refusing or unconfigured never affects a payment", async () => {
+  const credentials = secretKeys("c")
+  const observe = yagoutCallLogger(appointment, credentials)
+  const signals = []
+  const hang = ({ signal }) => { signals.push(signal); return new Promise(() => {}) }
+  for (const onLog of [hang, async () => { throw new Error("offline") }, () => { throw new Error("sync") }, async () => json(429, {})]) {
+    fakeLog(onLog, () => json(200, { data: session() }))
+    const started = Date.now()
+    assert.equal((await getYagoutSession(credentials, "refabc", observe)).status, "open")
+    assert.ok(Date.now() - started < 500, "the payment waited for the log")
+  }
+  await new Promise((resolve) => setTimeout(resolve, 2_700))
+  assert.ok(signals.length > 0 && signals.every((signal) => signal.aborted), "a hanging entry was not given up")
+  delete process.env.YAGOUT_LOG_API_KEY
+  const logs = fakeLog(async () => json(200, {}), () => json(200, { data: session() }))
+  await getYagoutSession(credentials, "refabc", observe)
+  assert.equal(logs.length, 0)
+})
+
+await test("central log: masking reaches nested fields and free text", () => {
+  assert.deepEqual(
+    maskYagoutSecrets({ expires_in: 3600, token_type: "Bearer", a: [{ access_token: "ypat_sbx_0123456789" }], note: "key yp_sk_live_0123456789 bad", pin: 1234 }),
+    { expires_in: 3600, token_type: "Bearer", a: [{ access_token: "ypat_sbx...6789" }], note: "key yp_sk_li...6789 bad", pin: "****" },
+  )
+})
+console.warn = warn
 
 globalThis.fetch = realFetch
 if (process.argv.includes("--sandbox")) {

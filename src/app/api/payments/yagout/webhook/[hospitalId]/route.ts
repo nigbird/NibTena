@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { resolveYagoutConfigForHospital, YagoutConfigError } from '@/lib/yagout-client';
+import { resolveYagoutConfigForHospital, YagoutConfigError, type YagoutConfig } from '@/lib/yagout-client';
+import { logYagoutWebhook, yagoutLogSelect } from '@/lib/yagout-log';
 import { syncYagoutPayment } from '@/lib/yagout-settlement';
 import { verifyYagoutWebhook } from '@/lib/yagout-webhook';
 
@@ -14,10 +15,10 @@ import { verifyYagoutWebhook } from '@/lib/yagout-webhook';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
-async function webhookSecretFor(hospitalId: number): Promise<string | null> {
+async function configFor(hospitalId: number): Promise<YagoutConfig | null> {
   if (!Number.isSafeInteger(hospitalId) || hospitalId <= 0) return null;
   try {
-    return (await resolveYagoutConfigForHospital(hospitalId)).webhookSecret;
+    return await resolveYagoutConfigForHospital(hospitalId);
   } catch (error) {
     if (error instanceof YagoutConfigError) return null;
     throw error;
@@ -34,9 +35,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ hos
   const rawBody = await request.text();
 
   try {
-    const secret = await webhookSecretFor(hospitalId);
-    if (!secret || !verifyYagoutWebhook(rawBody, request.headers.get('x-yagoutpay-signature'), secret)) {
-      console.warn('[YAGOUT] Webhook refused', { hospitalId, secretConfigured: !!secret });
+    const config = await configFor(hospitalId);
+    if (!config?.webhookSecret || !verifyYagoutWebhook(rawBody, request.headers.get('x-yagoutpay-signature'), config.webhookSecret)) {
+      console.warn('[YAGOUT] Webhook refused', { hospitalId, secretConfigured: !!config?.webhookSecret });
       return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
     }
 
@@ -49,18 +50,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ hos
 
     const type = typeof event?.type === 'string' ? event.type : '';
     const orderNo = typeof event?.data?.requestId === 'string' ? event.data.requestId : '';
-    if (!/^(payment|checkout)\./.test(type) || !orderNo) {
+    const notHandled = () => {
       // Refunds and disputes are not handled, so leave a trace for support.
       console.warn('[YAGOUT] Webhook not handled', { hospitalId, type, id: event?.id, orderNo });
       return NextResponse.json({ received: true });
-    }
+    };
+    if (!orderNo) return notHandled();
 
     // One hospital's secret must never touch another hospital's payment.
-    const appointment = await prisma.appointment.findUnique({ where: { orderNo }, select: { hospitalId: true } });
+    const appointment = await prisma.appointment.findUnique({ where: { orderNo }, select: yagoutLogSelect });
     if (appointment?.hospitalId !== hospitalId) {
       console.warn('[YAGOUT] Webhook for a payment this hospital does not own', { hospitalId, type, orderNo });
       return NextResponse.json({ received: true });
     }
+
+    logYagoutWebhook(appointment, config, event);
+    if (!/^(payment|checkout)\./.test(type)) return notHandled();
 
     const result = await syncYagoutPayment(orderNo);
     console.log('[YAGOUT] Webhook applied', { type, orderNo, ...result });

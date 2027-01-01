@@ -58,6 +58,21 @@ whose hosts no longer resolve. The client is `src/lib/yagout-api.ts`, shared in 
 
 Refunds and disputes are not handled: their webhooks are logged and must be dealt with in the YagoutPay portal.
 
+## Central log
+
+Each YagoutPay call, and each webhook with a valid signature, is also copied to the bank's Yagout_log service
+(`src/lib/yagout-log.ts`) so support, finance and auditors can trace a payment across systems.
+
+- Set `SYSTEM_NAME` (default `nib-appointment`), `YAGOUT_LOG_BASE_URL` and `YAGOUT_LOG_API_KEY`, then restart. It is off
+  while the URL or the key is empty. The app server must be able to reach the log server (port 3001).
+- Steps sent: `YAGOUT_AUTH`, `YAGOUT_CHECKOUT`, `YAGOUT_BY_REQUEST` and `YAGOUT_WEBHOOK`, failures included, all under
+  the appointment's `orderNo`. Auth appears only when a new token was requested, not when a cached one was reused.
+- Nothing waits for it. An entry is given up after 2.5 seconds and never retried, so the log can have gaps and must not
+  be used to decide whether a payment was made.
+- Secret keys, tokens and webhook secrets are masked. Of the patient, only the phone number is sent: never the name,
+  doctor, specialty or symptoms.
+- Admins testing or approving keys is not logged: no payment is involved, so there is no reference to log it under.
+
 ## Appointment statuses added
 
 | Status | Meaning | Slot |

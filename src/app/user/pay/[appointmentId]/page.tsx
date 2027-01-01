@@ -8,6 +8,7 @@ import { getWebPatientFromCookie } from '@/lib/session';
 import PatientAuth from '@/app/user/appointments/PatientAuth';
 import { getYagoutSession, isYagoutCheckoutUrl } from '@/lib/yagout-api';
 import { resolveYagoutConfigForHospital } from '@/lib/yagout-client';
+import { yagoutCallLogger, yagoutLogSelect, type LoggedAppointment } from '@/lib/yagout-log';
 import { CheckoutRedirect } from './checkout-redirect';
 
 /** Hands the patient off to the YagoutPay checkout session opened for their booking. */
@@ -26,9 +27,10 @@ type StoredRequest = {
  * Where to send the patient: the checkout page while its session can still be
  * paid, otherwise our own return route, which records what happened to it.
  */
-async function handoffUrl(hospitalId: number, orderNo: string, checkoutUrl: string): Promise<string> {
+async function handoffUrl(appointment: LoggedAppointment, orderNo: string, checkoutUrl: string): Promise<string> {
   try {
-    const session = await getYagoutSession(await resolveYagoutConfigForHospital(hospitalId), orderNo);
+    const config = await resolveYagoutConfigForHospital(appointment.hospitalId);
+    const session = await getYagoutSession(config, orderNo, yagoutCallLogger(appointment, config));
     if (session && session.status !== 'open' && session.status !== 'pending') {
       return `/api/payments/yagout/return/check/${encodeURIComponent(orderNo)}`;
     }
@@ -65,18 +67,14 @@ export default async function YagoutHandoffPage({ params }: PageProps) {
   const appointment = await prisma.appointment.findFirst({
     where: { id: appointmentId, patientId: patient.id },
     select: {
-      id: true,
+      ...yagoutLogSelect,
       status: true,
       paymentMethod: true,
       paymentExpiresAt: true,
-      paymentRequest: true,
       doctorId: true,
-      hospitalId: true,
-      orderNo: true,
       appointmentDate: true,
       appointmentSlot: true,
       doctor: { select: { name: true, specialty: true } },
-      hospital: { select: { name: true } },
     },
   });
 
@@ -116,7 +114,7 @@ export default async function YagoutHandoffPage({ params }: PageProps) {
     );
   }
 
-  const href = await handoffUrl(appointment.hospitalId, appointment.orderNo, checkoutUrl);
+  const href = await handoffUrl(appointment, appointment.orderNo, checkoutUrl);
   const amount = typeof stored.amount === 'string' ? stored.amount : '';
   const currency = typeof stored.currency === 'string' ? stored.currency : 'ETB';
 

@@ -4,6 +4,7 @@ import { createAuditLog } from '@/lib/audit';
 import { countOtherSlotHolders } from '@/lib/appointment-hold';
 import { getYagoutSession, type YagoutSession } from '@/lib/yagout-api';
 import { resolveYagoutConfigForHospital } from '@/lib/yagout-client';
+import { yagoutCallLogger, yagoutLogSelect } from '@/lib/yagout-log';
 import { yagoutOutcome } from '@/lib/yagout-outcome';
 
 /**
@@ -50,7 +51,7 @@ function revalidateAppointmentViews() {
 export async function syncYagoutPayment(orderNo: string): Promise<YagoutSettlementResult> {
   const appointment = await prisma.appointment.findUnique({
     where: { orderNo },
-    select: { id: true, status: true, paymentMethod: true, hospitalId: true, paidAmount: true },
+    select: { ...yagoutLogSelect, status: true, paymentMethod: true, paidAmount: true },
   });
   if (!appointment || appointment.paymentMethod !== 'YAGOUT') {
     return { action: 'not_found', reason: 'APPOINTMENT_NOT_FOUND' };
@@ -64,7 +65,7 @@ export async function syncYagoutPayment(orderNo: string): Promise<YagoutSettleme
   }
 
   const config = await resolveYagoutConfigForHospital(appointment.hospitalId);
-  const session = await getYagoutSession(config, orderNo);
+  const session = await getYagoutSession(config, orderNo, yagoutCallLogger(appointment, config));
   if (!session || session.requestId !== orderNo) {
     return { ...base, action: 'none', reason: 'SESSION_NOT_FOUND' };
   }

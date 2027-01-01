@@ -35,7 +35,6 @@ export type Hospital = {
   accountNumber: string;
   mustChangePassword?: boolean;
   useGlobalEmailId?: number | null;
-  dataRetentionDays?: number;
   yagoutConfigured?: boolean;
 };
 
@@ -72,7 +71,6 @@ export type Appointment = {
   appointmentSlot: string; // e.g., "09:00 AM - 09:30 AM"
   appointmentDate: Date;
   status: 'pending-payment' | 'confirmed' | 'cancelled' | 'completed' | 'rescheduled' | 'checked-in' | 'in-progress' | 'payment-failed' | 'payment-expired' | 'paid-slot-conflict';
-  transactionId?: string | null;
   paymentMethod?: string | null;
   orderNo?: string | null;
   paymentRef?: string | null;

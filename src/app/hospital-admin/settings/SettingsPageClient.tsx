@@ -18,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, DatabaseZap, BriefcaseMedical, Building, Trash2, Edit, Mail } from 'lucide-react';
+import { Loader2, BriefcaseMedical, Building, Trash2, Edit, Mail } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getHospitalSpecialties, addSpecialty, updateSpecialty, toggleSpecialtyActive, deleteSpecialty, getHospitalById, updateHospitalGeneralSettings, GeneralSettingsState } from './actions';
 import { useCsrfToken } from '@/hooks/use-csrf-token';
@@ -253,7 +253,7 @@ export default function HospitalAdminSettingsPageClient({ hospitalId }: { hospit
       </div>
 
       <Tabs defaultValue="general" className="w-full">
-        <TabsList className="grid w-full grid-cols-4">
+        <TabsList className="grid w-full grid-cols-3">
           <TabsTrigger value="general">
             <Building className="mr-2 h-4 w-4" /> General
           </TabsTrigger>
@@ -262,9 +262,6 @@ export default function HospitalAdminSettingsPageClient({ hospitalId }: { hospit
           </TabsTrigger>
           <TabsTrigger value="email">
             <Mail className="mr-2 h-4 w-4" /> Email
-          </TabsTrigger>
-          <TabsTrigger value="data">
-            <DatabaseZap className="mr-2 h-4 w-4" /> Data Management
           </TabsTrigger>
         </TabsList>
 
@@ -334,55 +331,6 @@ export default function HospitalAdminSettingsPageClient({ hospitalId }: { hospit
                 globalSettings={emailSettings.globalSettings}
                 onUpdate={fetchInitialData}
             />
-        </TabsContent>
-        
-        <TabsContent value="data">
-          <Card>
-            <CardHeader>
-              <CardTitle>Data Management</CardTitle>
-              <CardDescription>
-                Set how long patient data is retained. This does not delete data automatically.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const value = Number(e.currentTarget.dataRetentionDays.value);
-                  if (!value || value < 1) {
-                    toast({ variant: 'destructive', title: 'Error', description: 'Please enter a valid number of days.' });
-                    return;
-                  }
-                  try {
-                    const res = await fetch(`/api/hospitals/${hospitalId}/data-management`, {
-                      method: 'PATCH',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ dataRetentionDays: value }),
-                    });
-                    if (!res.ok) throw new Error('Failed to save');
-                    const data = await res.json();
-                    setHospital((h) => h ? { ...h, dataRetentionDays: data.dataRetentionDays } : h);
-                    toast({ title: 'Saved', description: 'Data retention period updated.' });
-                  } catch (err) {
-                    toast({ variant: 'destructive', title: 'Error', description: 'Failed to save.' });
-                  }
-                }}
-                className="space-y-6 max-w-md"
-              >
-                <Label htmlFor="dataRetentionDays">Data Retention Period (Days)</Label>
-                <Input
-                  id="dataRetentionDays"
-                  name="dataRetentionDays"
-                  type="number"
-                  min={1}
-                  defaultValue={hospital?.dataRetentionDays ?? 90}
-                  required
-                />
-                <Button type="submit" variant="accent">Save</Button>
-              </form>
-              <p className="text-xs text-muted-foreground mt-2">Current: <b>{hospital?.dataRetentionDays ?? 90}</b> days</p>
-            </CardContent>
-          </Card>
         </TabsContent>
       </Tabs>
     </div>

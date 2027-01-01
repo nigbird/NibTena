@@ -62,6 +62,7 @@ model Hospital {
   // If this hospital has its own custom email settings (one-to-one)
   // one-to-one relation to EmailSettings where EmailSettings.hospitalId holds the FK
   customEmail      EmailSettings?  @relation("HospitalCustomEmail")
+  // From the removed data retention setting. No longer read.
   dataRetentionDays Int                  @default(90)
   imageUrl          String?
   ownerName         String?
